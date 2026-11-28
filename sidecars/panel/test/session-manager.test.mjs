@@ -1155,6 +1155,10 @@ test('SessionManagerCard wide split-view avoids duplicate DOM rows and callSessi
 
   const hits = [];
   let simulateLegacy404 = false;
+  // Hermetic isolation: the delete route probes <geminiDir>/<client>/daemon/hub_*.json
+  // through globalThis.fetch, so an empty temp geminiDir keeps the developer's real
+  // Antigravity daemon files out of the recorded request list.
+  const isoGeminiDir = mkdtempSync(join(tmpdir(), 'um-smgr-409-'));
   const mockFetch = async (url, init = {}) => {
     const pathname = String(url).replace(/^https?:\/\/[^/]+/, '');
     const method = init.method || 'GET';
@@ -1165,6 +1169,7 @@ test('SessionManagerCard wide split-view avoids duplicate DOM rows and callSessi
     }
     const out = await dispatchBridgeApiRequest(pathname, method, body, {
       sessionOptions: {
+        geminiDir: isoGeminiDir,
         runningClientsOverride: { desktop: true, cli: false, ide_legacy: false, checked: true },
       },
     });
@@ -1247,6 +1252,7 @@ test('SessionManagerCard wide split-view avoids duplicate DOM rows and callSessi
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
+    rmSync(isoGeminiDir, { recursive: true, force: true });
   }
 });
 

@@ -10,6 +10,7 @@ import {
   formatCachePct,
   formatMetric,
   formatQuotaPoolLabel,
+  formatSpeedMetric,
   formatTokens,
   formatUsd,
   getCacheToneClass,
@@ -700,7 +701,9 @@ export function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
       icon: 'dot',
       iconSize: 10,
       isPulsing: Boolean(active.isRunning),
-      valueText: formatMetric(active.latestTokPerSec, ' tok/s'),
+      valueText: formatSpeedMetric(active.latestTokPerSec, ' tok/s', {
+        approximate: active.latestSpeedEstimated === true,
+      }),
       valueClass: speedTone ? `cell-value ${speedTone}` : 'cell-value',
       subText: reason
         ? !hasSpeed
@@ -737,7 +740,9 @@ export function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
       icon: 'pulse',
       iconSize: 11,
       isPulsing: false,
-      valueText: formatMetric(active.avgTokPerSec, ' tok/s'),
+      valueText: formatSpeedMetric(active.avgTokPerSec, ' tok/s', {
+        approximate: active.avgSpeedEstimated === true,
+      }),
       valueClass: avgSpeedTone ? `cell-value ${avgSpeedTone}` : 'cell-value',
       subText: t('ovMetric.subValidSamples', {
         samples: sampleSummary(active.speedSummary),

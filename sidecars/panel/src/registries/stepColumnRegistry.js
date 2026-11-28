@@ -195,7 +195,7 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
     thLabel: () => t('stepCol.tps.th'),
     optLabel: () => t('stepCol.tps.opt'),
     sigPart: (st, ctx) =>
-      `${st.tokPerSec}:${st.selectedSpeedReason || ''}:${st.anomaly?.count ? 1 : 0}:${isCompactionStepItem(st) ? 1 : 0}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
+      `${st.tokPerSec}:${st.selectedSpeedReason || ''}:${st.isEstOutput ? 1 : 0}:${st.anomaly?.count ? 1 : 0}:${isCompactionStepItem(st) ? 1 : 0}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
     sortValue: (st) => finiteSortNum(st?.tokPerSec, { allowZero: false }),
     createCell: () => {
       const speedMain = h('strong', {
@@ -206,7 +206,10 @@ export const STEP_COLUMN_REGISTRY = Object.freeze({
       return { td, refs: { td, speedMain } };
     },
     updateCell: (refs, st, ctx) => {
-      patchText(refs.speedMain, formatSpeedMetric(st.tokPerSec, ' tok/s'));
+      patchText(
+        refs.speedMain,
+        formatSpeedMetric(st.tokPerSec, ' tok/s', { approximate: st.isEstOutput === true })
+      );
       const hasValidSpeed =
         st.tokPerSec != null && Number.isFinite(Number(st.tokPerSec)) && Number(st.tokPerSec) > 0;
       const toneCls =

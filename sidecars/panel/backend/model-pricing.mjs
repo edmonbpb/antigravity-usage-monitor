@@ -9,6 +9,7 @@
  */
 
 import { parseIsoMs } from '../trajectory-metrics.mjs';
+import { getCustomModelEntry, inferCustomModelFamily } from './custom-models.mjs';
 import { MODEL_PRICING, PLACEHOLDER_MAP } from './pricing-catalog.mjs';
 
 /**
@@ -365,6 +366,9 @@ function resolveModelCatalogEntry(
       ? dynamicModelMap.get(rawModelKey)
       : null;
   const staticPh = PLACEHOLDER_MAP[rawModelKey] || null;
+  // 本机自定义模型注册表命中（枚举号每套安装独立分配，仅 custom_model_identities.json 可知）
+  const customModelEntry = getCustomModelEntry(rawModelKey);
+  const isCustomModel = Boolean(customModelEntry);
 
   // 若 GetUserStatus 仅下发了 label 而未下发真实 modelId（或被填成占位符自身），继续合并静态 PLACEHOLDER_MAP 的精确 modelId
   const dynValidModelId =
@@ -454,20 +458,26 @@ function resolveModelCatalogEntry(
     isOpaqueOrchestratorResp &&
     (!isBareOpaqueOrchestratorResp ||
       isCarbonModelIdentifier(rawModelKey, modelId, derivedDisplay, cleanResponseModel));
-  const explicitPricing =
-    MODEL_PRICING[modelId] ||
-    MODEL_PRICING[rawModelKey] ||
-    displayOrchestratorPricing ||
-    (cleanResponseModel && !isOpaqueOrchestratorResp
-      ? MODEL_PRICING[cleanResponseModel]
-      : null) ||
-    MODEL_PRICING[tieredSlug] ||
-    MODEL_PRICING[tieredDashedSlug] ||
-    MODEL_PRICING[canonicalSlug] ||
-    MODEL_PRICING[dashedSlug] ||
-    MODEL_PRICING[baseTierlessSlug] ||
-    MODEL_PRICING[baseTierlessDashedSlug] ||
-    (allowOpaqueOrchestratorFallback ? MODEL_PRICING[cleanResponseModel] : null);
+  const explicitPricing = isCustomModel
+    ? // 自定义模型只允许命中「自身身份键」或用户手工单价，禁止用展示名派生的 slug
+      // 回退匹配官方单价，防止 DeepAI / 本地代理模型被误套 Gemini / Claude 价格。
+      MODEL_PRICING[modelId] ||
+      MODEL_PRICING[rawModelKey] ||
+      (cleanResponseModel ? MODEL_PRICING[cleanResponseModel] : null) ||
+      null
+    : MODEL_PRICING[modelId] ||
+      MODEL_PRICING[rawModelKey] ||
+      displayOrchestratorPricing ||
+      (cleanResponseModel && !isOpaqueOrchestratorResp
+        ? MODEL_PRICING[cleanResponseModel]
+        : null) ||
+      MODEL_PRICING[tieredSlug] ||
+      MODEL_PRICING[tieredDashedSlug] ||
+      MODEL_PRICING[canonicalSlug] ||
+      MODEL_PRICING[dashedSlug] ||
+      MODEL_PRICING[baseTierlessSlug] ||
+      MODEL_PRICING[baseTierlessDashedSlug] ||
+      (allowOpaqueOrchestratorFallback ? MODEL_PRICING[cleanResponseModel] : null);
 
   if (explicitPricing) {
     return {
@@ -481,16 +491,20 @@ function resolveModelCatalogEntry(
         family: explicitPricing.family,
         pricing: explicitPricing,
         isEstimatedPrice: false,
+        ...(isCustomModel ? { isCustom: true } : {}),
       },
     };
   }
 
-  const inferredFamily = inferFamilyFromProviderOrKey(
-    rawModelKey,
-    modelId,
-    apiProvider,
-    derivedDisplay
-  );
+  const inferredFamily = isCustomModel
+    ? inferCustomModelFamily(
+        customModelEntry?.modelId,
+        customModelEntry?.externalModelName,
+        customModelEntry?.label,
+        modelId,
+        derivedDisplay
+      )
+    : inferFamilyFromProviderOrKey(rawModelKey, modelId, apiProvider, derivedDisplay);
   return {
     catalogPricing: null,
     info: {
@@ -502,6 +516,7 @@ function resolveModelCatalogEntry(
       family: inferredFamily,
       pricing: null,
       isEstimatedPrice: true,
+      ...(isCustomModel ? { isCustom: true } : {}),
     },
   };
 }

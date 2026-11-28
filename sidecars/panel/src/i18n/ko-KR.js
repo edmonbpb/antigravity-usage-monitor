@@ -53,6 +53,7 @@ export const I18N_MESSAGES_KO_KR = Object.freeze({
   "fmt.speedInvalidOutput": "유효한 출력 없음",
   "fmt.speedInconsistent": "시간 데이터 이상",
   "fmt.speedShort": "시간 너무 짧음 (<0.5s)",
+  "fmt.speedTokensUnavailable": "출력 토큰 미보고",
   "fmt.speedLegacy": "구버전 캐시 기록",
   "fmt.sampleSteps": "{valid}/{total}단계",
   "fmt.resetUnknown": "초기화 시간 알 수 없음",

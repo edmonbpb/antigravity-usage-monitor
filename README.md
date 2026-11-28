@@ -211,6 +211,30 @@ ssh -L 8787:127.0.0.1:8787 user@your-server
 </details>
 
 <details>
+<summary>Custom models added in Antigravity (identity, pricing, output speed)</summary>
+
+Models you add yourself in Antigravity (local proxies, third-party gateways) are reported by the host under a per-installation enum number (`MODEL_PLACEHOLDER_M<n>`), and their protobuf `usage` block arrives completely empty. The panel therefore reads your own configuration to identify them:
+
+- **Identity**: `custom_model_identities.json` + `custom_models.json` from `~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-idea}/` are merged over the bundled catalog. A model still listed in `custom_models.json` always wins over a colliding official placeholder (enum numbers are allocated per installation, so the local file is authoritative); a model you removed only fills gaps and never overrides an official entry.
+- **Family**: inferred from the model name, because the host reports `API_PROVIDER_GOOGLE_GEMINI` even for DeepSeek / GLM / Qwen traffic.
+- **Pricing**: custom models are **never** given another model's price. Unpriced stays *pending* (`pricing: null`). To price them, create `custom-model-pricing.json` next to `settings.json` in the data directory (`~/.gemini/antigravity/sidecar_data/usage-monitor/panel/data/`):
+
+```json
+{
+  "version": 1,
+  "pricing": {
+    "glm-5.3-flash": { "input": 0.5, "cache": 0.05, "output": 2, "family": "Other" },
+    "MODEL_PLACEHOLDER_M419": { "input": 0, "cache": 0, "output": 0 }
+  }
+}
+```
+
+  Keys may be the external model name, the resource slug, or the placeholder itself. Rates are USD per 1M tokens and must be non-negative numbers. Unlike the official catalog, **all-zero is accepted** and means "this model is genuinely free" — it yields a real `$0.00`, not *pending*.
+- **Output Speed**: since `usage.outputTokens` is absent, output volume is estimated from the response payload bytes (protobuf length prefixes, or the text itself when available) at a calibrated 2 bytes/token. These rates are marked with `≈` in the UI and the exported report, and estimated samples are counted separately. Estimation only feeds the speed numerator — billing tokens and costs are never affected.
+
+</details>
+
+<details>
 <summary>Updating and data directory</summary>
 
 - **In-Panel Update**: When a new GitHub release is available, a version badge appears next to the capsule and in the panel header. Update mode (`Manual` / `Auto` / `Off`) and price catalog sync can be configured under **Preferences → Other**.

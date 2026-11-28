@@ -60,6 +60,7 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'fmt.speedInvalidOutput': '无有效输出',
   'fmt.speedInconsistent': '耗时数据异常',
   'fmt.speedShort': '耗时过短 (<0.5s)',
+  'fmt.speedTokensUnavailable': '未上报输出 Token',
   'fmt.speedLegacy': '旧版缓存记录',
   'fmt.sampleSteps': '{valid}/{total} 步',
   'fmt.resetUnknown': '未知重置时间',

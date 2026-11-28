@@ -178,7 +178,7 @@ function tslCreateInternPool() {
  *   hasMissingStepFields: boolean,
  *   hasMissingTurnRailFields: boolean,
  *   hasAnyTurnIndex: boolean,
- *   hasIncompleteTiming: boolean,
+ *   hasIncompleteTiming: boolean, // 存在需回到原始轨迹重算的步骤（计时不完整或旧测量版本 legacy_cache）
  *   modelLimits: Array<[string, number, number]>,
  * }}
  */
@@ -228,7 +228,8 @@ export function computePrecomputedStepFlags(steps) {
     if (st.turnIndex) {
       hasAnyTurnIndex = true;
     }
-    if (st.speedReason === 'incomplete_or_invalid_timing') {
+    if (st.speedReason === 'incomplete_or_invalid_timing' || st.speedReason === 'legacy_cache') {
+      // `legacy_cache` 表示该步骤由旧测量版本写入，派生速度已被清空，必须回到原始轨迹重算
       hasIncompleteTiming = true;
     }
     if (

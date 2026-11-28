@@ -278,8 +278,13 @@ function enrichActiveConversationSteps(
       ...serializedStep
     } = st;
 
+    // 自定义模型不上报 usage.outputTokens，测速分子来自响应载荷字节估算；
+    // 标记后由前端加「≈」近似符号，计费 Token 仍保持原生值不参与。
+    const isEstOutput = st.outputTokensSource === 'estimated';
+
     return {
       ...serializedStep,
+      isEstOutput,
       responseModel: st.responseModel || '',
       hasKnownModel: Boolean(mInfo.modelId && mInfo.modelId !== 'unknown'),
       baseModelUpstream: annotatedUpstreamModel,
@@ -1589,7 +1594,9 @@ function buildActiveConversationAssembly({
     lastKnownTtftSec:
       mainAgentTelemetry.lastKnownTtftSec ?? findLastValidStepTtft(enrichedActiveSteps),
     latestSpeedReason: latestEnriched?.selectedSpeedReason ?? null,
+    latestSpeedEstimated: Boolean(latestEnriched?.isEstOutput),
     avgTokPerSec: sessionAvgTokPerSec,
+    avgSpeedEstimated: sessionSpeed.estimatedSampleCount > 0,
     speedSummary: sessionSpeed,
     ttftSummary: sessionTtft,
     latestStepCostUsd: latestEnriched?.costUsd ?? null,

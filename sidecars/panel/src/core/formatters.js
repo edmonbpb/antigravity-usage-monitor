@@ -52,8 +52,18 @@ export function formatMetric(value, unit = '') {
   return `${numStr}${unit}`;
 }
 
-export function formatSpeedMetric(value, unit = ' tok/s') {
-  return formatMetric(value, unit);
+/**
+ * 格式化吞吐率数值。
+ *
+ * @param {number|string|null|undefined} value
+ * @param {string} [unit=' tok/s']
+ * @param {{ approximate?: boolean }} [options] `approximate: true` 时加「≈」前缀，
+ *   标记该速率由响应载荷字节估算（自定义模型不上报 `usage.outputTokens`）
+ * @returns {string}
+ */
+export function formatSpeedMetric(value, unit = ' tok/s', { approximate = false } = {}) {
+  const base = formatMetric(value, unit);
+  return approximate && base !== '—' ? `≈${base}` : base;
 }
 
 export function formatCachePct(value) {
@@ -272,6 +282,7 @@ const SPEED_REASON_LABELS = {
   invalid_output_tokens: 'fmt.speedInvalidOutput',
   inconsistent_timing: 'fmt.speedInconsistent',
   short_timing: 'fmt.speedShort',
+  tokens_unavailable: 'fmt.speedTokensUnavailable',
   legacy_cache: 'fmt.speedLegacy',
 };
 

@@ -113,6 +113,7 @@ export function mergeSelectedAgentUnits(units) {
           _speedTokens: 0,
           _speedSeconds: 0,
           _speedSampleCount: 0,
+          _speedEstimatedSampleCount: 0,
           _speedExcludedCount: 0,
           _speedExcludedReasons: {},
           _ttftWeightedSum: 0,
@@ -189,6 +190,10 @@ export function mergeSelectedAgentUnits(units) {
       if (m.speedSummary) {
         acc._hasAnySpeedSummary = true;
         acc._speedSampleCount += Math.max(0, Number(m.speedSummary.sampleCount || 0));
+        acc._speedEstimatedSampleCount += Math.max(
+          0,
+          Number(m.speedSummary.estimatedSampleCount || 0)
+        );
         acc._speedExcludedCount += Math.max(0, Number(m.speedSummary.excludedCount || 0));
         if (m.speedSummary.excludedReasons && typeof m.speedSummary.excludedReasons === 'object') {
           for (const [rk, rv] of Object.entries(m.speedSummary.excludedReasons)) {
@@ -251,6 +256,7 @@ export function mergeSelectedAgentUnits(units) {
         costUsd: +acc.costUsd.toFixed(6),
         unpricedCalls: acc.unpricedCalls,
         avgTokPerSec: rawAvgTps !== null ? +rawAvgTps.toFixed(1) : null,
+        avgSpeedEstimated: acc._speedEstimatedSampleCount > 0,
         avgTtftSec:
           acc._ttftWeight > 0 ? +(acc._ttftWeightedSum / acc._ttftWeight).toFixed(1) : null,
         ttftSampleCount: acc._ttftSampleCount,
@@ -260,6 +266,7 @@ export function mergeSelectedAgentUnits(units) {
                 tokens: acc._speedTokens,
                 seconds: +acc._speedSeconds.toFixed(6),
                 sampleCount: acc._speedSampleCount,
+                estimatedSampleCount: acc._speedEstimatedSampleCount,
                 excludedCount: acc._speedExcludedCount,
                 excludedReasons: acc._speedExcludedReasons,
                 avgTokPerSec: rawAvgTps,
@@ -1664,7 +1671,9 @@ export const StepsDetailView = defineComponent({
           patchText(
             refs.perfEl,
             t('steps.modelPerfFoot', {
-              tps: formatSpeedMetric(m.avgTokPerSec, ' tok/s'),
+              tps: formatSpeedMetric(m.avgTokPerSec, ' tok/s', {
+                approximate: m.avgSpeedEstimated === true,
+              }),
               ttft: formatMetric(resolvedAvgTtft, 's'),
               cache: resolvedCachePct,
             })

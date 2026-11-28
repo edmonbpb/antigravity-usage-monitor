@@ -1293,7 +1293,11 @@ function decodeProtoToolCallSlice(buf, state, end, includeArgs = true) {
       if (includeArgs) {
         tc.argumentsJson = readProtoString(buf, state, end);
       } else {
-        skipProtoField(buf, state, wt, end);
+        // 丢弃参数正文前记录长度前缀给出的精确字节数，供输出吞吐率估算使用
+        const aEnd = readSubEnd(buf, state, end);
+        const argsLen = Math.max(0, aEnd - state.off);
+        if (argsLen > 0) tc.argumentsBytes = argsLen;
+        state.off = aEnd;
       }
     } else {
       skipProtoField(buf, state, wt, end);
@@ -1402,6 +1406,13 @@ function decodeProtoPlannerResponseSlice(buf, state, end, keepFullText) {
   const pr = {};
   let hasText = false;
   let toolCalls = null;
+  // 精简解码（keepFullText=false）会丢弃正文，但 protobuf 长度前缀本身就是精确字节数，
+  // 记录到 responseBytes / thinkingBytes / toolArgsBytes 供自定义模型估算输出吞吐率。
+  let responseBytes = 0;
+  let modifiedResponseBytes = 0;
+  let thinkingBytes = 0;
+  let rawThinkingBytes = 0;
+  let toolArgsBytes = 0;
 
   while (state.off < end) {
     const tag = Number(BigInt.asUintN(32, readProtoVarint(buf, state, end)));
@@ -1416,6 +1427,9 @@ function decodeProtoPlannerResponseSlice(buf, state, end, keepFullText) {
         }
       } else {
         const sEnd = readSubEnd(buf, state, end);
+        const strLen = Math.max(0, sEnd - state.off);
+        if (fn === 1) responseBytes += strLen;
+        else modifiedResponseBytes += strLen;
         if (!hasText && hasNonWhitespaceUtf8(buf, state.off, sEnd)) {
           hasText = true;
         }
@@ -1429,11 +1443,19 @@ function decodeProtoPlannerResponseSlice(buf, state, end, keepFullText) {
           else pr.rawThinking = str;
         }
       } else {
-        skipProtoField(buf, state, wt, end);
+        const tEnd = readSubEnd(buf, state, end);
+        const thinkLen = Math.max(0, tEnd - state.off);
+        if (fn === 3) thinkingBytes += thinkLen;
+        else rawThinkingBytes += thinkLen;
+        state.off = tEnd;
       }
     } else if (fn === 7 && wt === 2) {
       if (!toolCalls) toolCalls = [];
-      toolCalls.push(decodeProtoToolCallSlice(buf, state, readSubEnd(buf, state, end), keepFullText));
+      const tc = decodeProtoToolCallSlice(buf, state, readSubEnd(buf, state, end), keepFullText);
+      const tcArgsBytes = Number(tc.argumentsBytes);
+      if (Number.isFinite(tcArgsBytes) && tcArgsBytes > 0) toolArgsBytes += tcArgsBytes;
+      delete tc.argumentsBytes;
+      toolCalls.push(tc);
     } else if (fn === 11 && wt === 2) {
       const dur = decodeProtoDurationSlice(buf, state, readSubEnd(buf, state, end));
       if (dur) pr.thinkingDuration = dur;
@@ -1444,6 +1466,14 @@ function decodeProtoPlannerResponseSlice(buf, state, end, keepFullText) {
   state.off = end;
   if (!keepFullText && hasText) {
     pr.response = '1';
+  }
+  if (!keepFullText) {
+    // 与文本消费口径一致：modifiedResponse(rawThinking) 优先于 response(thinking)
+    const effectiveResponseBytes = modifiedResponseBytes || responseBytes;
+    const effectiveThinkingBytes = rawThinkingBytes || thinkingBytes;
+    if (effectiveResponseBytes > 0) pr.responseBytes = effectiveResponseBytes;
+    if (effectiveThinkingBytes > 0) pr.thinkingBytes = effectiveThinkingBytes;
+    if (toolArgsBytes > 0) pr.toolArgsBytes = toolArgsBytes;
   }
   if (toolCalls) {
     pr.toolCalls = toolCalls;

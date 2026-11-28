@@ -211,6 +211,30 @@ ssh -L 8787:127.0.0.1:8787 user@your-server
 </details>
 
 <details>
+<summary>自定义模型（身份、单价与输出速度）</summary>
+
+在 Antigravity 中自行添加的模型（本地代理、第三方网关）在轨迹中只以**本机独立分配**的枚举号出现（`MODEL_PLACEHOLDER_M<n>`），且其 protobuf `usage` 整块为空。因此面板会读取本机配置来还原它们：
+
+- **身份**：合并 `~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-idea}/` 下的 `custom_model_identities.json` 与 `custom_models.json`。仍登记在 `custom_models.json` 中的模型可覆盖同号的官方占位符（枚举号每套安装独立分配，本机文件才是权威）；已删除的历史模型只补齐官方表未收录的键，绝不覆盖官方条目。
+- **家族**：按模型名称推断。宿主对 DeepSeek / GLM / Qwen 流量同样上报 `API_PROVIDER_GOOGLE_GEMINI`，故不可用 provider 判断。
+- **单价**：自定义模型**绝不**套用其他模型的价格，未配置时保持「待定」（`pricing: null`）。如需计价，在数据目录（`~/.gemini/antigravity/sidecar_data/usage-monitor/panel/data/`）中与 `settings.json` 同级创建 `custom-model-pricing.json`：
+
+```json
+{
+  "version": 1,
+  "pricing": {
+    "glm-5.3-flash": { "input": 0.5, "cache": 0.05, "output": 2, "family": "Other" },
+    "MODEL_PLACEHOLDER_M419": { "input": 0, "cache": 0, "output": 0 }
+  }
+}
+```
+
+  键可为外部模型名、资源 slug 或占位符本身；单价单位为「美元 / 1M Tokens」，必须为非负数。与官方目录不同，此处**允许全 0**，表示该模型确实免费，会得到真实的 `$0.00` 而非「待定」。
+- **输出速度**：由于缺少 `usage.outputTokens`，输出量按响应载荷字节估算（优先使用 protobuf 长度前缀，其次使用可用正文），标定系数为 2 字节/Token。此类速率在界面与导出报告中带 `≈` 标记，估算样本单独计数。估算值只参与测速分子，**绝不**影响计费 Token 与费用。
+
+</details>
+
+<details>
 <summary>更新方式与本地数据目录</summary>
 
 - **面板内检查更新**：检测到 GitHub 新版本时，胶囊旁与面板顶栏会显示更新标记，点击后拉取更新并自动重载；可在 **偏好设置 → 其他** 选择「手动提示 / 自动更新 / 关闭」，或手动同步价格表。

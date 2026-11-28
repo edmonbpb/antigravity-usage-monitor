@@ -53,6 +53,7 @@ export const I18N_MESSAGES_FR_FR = Object.freeze({
   "fmt.speedInvalidOutput": "Aucune sortie valide",
   "fmt.speedInconsistent": "Chrono invalide",
   "fmt.speedShort": "Trop bref (<0.5s)",
+  "fmt.speedTokensUnavailable": "Tokens de sortie non signalés",
   "fmt.speedLegacy": "Cache hérité",
   "fmt.sampleSteps": "{valid}/{total} étapes",
   "fmt.resetUnknown": "Réinit. inconnue",

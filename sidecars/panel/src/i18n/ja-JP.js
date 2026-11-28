@@ -53,6 +53,7 @@ export const I18N_MESSAGES_JA_JP = Object.freeze({
   "fmt.speedInvalidOutput": "有効な出力なし",
   "fmt.speedInconsistent": "計測データ異常",
   "fmt.speedShort": "処理時間が短すぎます (<0.5s)",
+  "fmt.speedTokensUnavailable": "出力トークンが未報告",
   "fmt.speedLegacy": "旧キャッシュ記録",
   "fmt.sampleSteps": "{valid}/{total} 歩",
   "fmt.resetUnknown": "リセット時刻不明",

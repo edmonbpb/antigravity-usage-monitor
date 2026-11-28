@@ -13,6 +13,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseIsoMs } from '../trajectory-metrics.mjs';
 import {
+  buildCustomCatalogOverlay,
+  getCustomCatalogFingerprint,
+  getCustomModelStatus,
+} from './custom-models.mjs';
+import {
   DEFAULT_ARCHIVE_FALLBACK_URL,
   DEFAULT_DOWNLOAD_URL,
   DEFAULT_RELEASE_URL,
@@ -35,6 +40,20 @@ export const MODEL_PRICING = {};
 export const PLACEHOLDER_MAP = {};
 export let pricingCatalogRevision = 0;
 let pricingPhaseBoundariesMs = [];
+/** 最近一次目录重建时已生效的自定义模型文件指纹，用于按需增量重建。 */
+let customCatalogAppliedFingerprint = '';
+
+/**
+ * 检测本机自定义模型配置（`custom_models.json` / `custom_model_identities.json` /
+ * `custom-model-pricing.json`）是否变化，变化时重建生效目录。
+ *
+ * @returns {boolean} 是否执行了重建
+ */
+export function refreshCustomModelCatalog() {
+  if (getCustomCatalogFingerprint() === customCatalogAppliedFingerprint) return false;
+  rebuildActiveCatalog();
+  return true;
+}
 
 /**
  * 返回给定时刻已跨过的全局价格阶段边界计数，供遥测与聚合快照在跨越优惠截止时间点时自动失效重算。
@@ -469,6 +488,23 @@ export function rebuildActiveCatalog() {
 
   for (const k of Object.keys(PLACEHOLDER_MAP)) delete PLACEHOLDER_MAP[k];
   Object.assign(PLACEHOLDER_MAP, nextPlaceholders);
+
+  // 合并本机 Antigravity 自定义模型身份与手工单价：轨迹枚举号是每套安装独立分配的，
+  // custom_model_identities.json 对本机才是权威来源，因此仍在 custom_models.json 中登记的
+  // 自定义模型可覆盖官方占位符条目（覆盖后最坏情况是「未定价」，绝不会被误套他人单价）；
+  // 已删除的历史自定义模型仅补齐官方表未收录的键。
+  const customOverlay = buildCustomCatalogOverlay();
+  for (const [key, entry] of Object.entries(customOverlay.placeholders)) {
+    if (PLACEHOLDER_MAP[key] && !entry.hasActiveConfig) continue;
+    PLACEHOLDER_MAP[key] = { modelId: entry.modelId, label: entry.label };
+  }
+  for (const [key, entry] of Object.entries(customOverlay.pricing)) {
+    const overlayPlaceholder = customOverlay.placeholders[key];
+    if (MODEL_PRICING[key] && !overlayPlaceholder?.hasActiveConfig) continue;
+    MODEL_PRICING[key] = entry;
+  }
+  customCatalogAppliedFingerprint = getCustomCatalogFingerprint();
+
   pricingCatalogRevision += 1;
 
   cloudSyncState.source = activeSource;
@@ -489,6 +525,9 @@ rebuildActiveCatalog();
  * 获取供前端展示的云端价格目录状态与插件更新状态快照。
  */
 export function getCloudStatus() {
+  // 自定义模型增删改后无需等待云端同步 TTL，下一次状态轮询即生效
+  refreshCustomModelCatalog();
+  const customStatus = getCustomModelStatus();
   const currentPluginVersion = readInstalledPluginVersion();
   const rawLatest = cloudSyncState.latestPluginVersion || currentPluginVersion;
   const latestPluginVersion =
@@ -507,6 +546,11 @@ export function getCloudStatus() {
     source: cloudSyncState.source || 'builtin',
     modelCount: Object.keys(MODEL_PRICING).length,
     placeholderCount: Object.keys(PLACEHOLDER_MAP).length,
+    customModelCount: customStatus.activeCount,
+    customModelTrackedCount: customStatus.trackedCount,
+    customModelPricedCount: customStatus.pricedCount,
+    customModelPricingFile: customStatus.pricingFile,
+    customModelPricingFileExists: customStatus.pricingFileExists,
     isSyncing: Boolean(cloudSyncState.isSyncing),
     lastSyncError: cloudSyncState.lastError || null,
     isUpdating: Boolean(pluginUpdateState.isUpdating),

@@ -2676,7 +2676,9 @@ export async function enumerateAndSyncConversations({
     const checks = {
       missingResponseModel: steps.some((s) => !Object.prototype.hasOwnProperty.call(s, 'responseModel')),
       missingToolResultsTokens,
-      hasIncompleteTiming: steps.some((s) => s.speedReason === 'incomplete_or_invalid_timing'),
+      hasIncompleteTiming: steps.some(
+        (s) => s.speedReason === 'incomplete_or_invalid_timing' || s.speedReason === 'legacy_cache'
+      ),
     };
     stepFieldChecks.set(steps, checks);
     return checks;

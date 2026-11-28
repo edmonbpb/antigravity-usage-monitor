@@ -42,6 +42,7 @@ const BACKEND_MODULE_FILES = [
   '../backend/trajectory-sqlite-ledger.mjs',
   '../backend/trajectory-cache-store.mjs',
   '../backend/config.mjs',
+  '../backend/custom-models.mjs',
   '../backend/devtools-port-probe.mjs',
   '../backend/host-theme-store.mjs',
   '../backend/account-quota-history.mjs',
@@ -95,6 +96,7 @@ export function backendHarness({
   transcripts={},
   swarmMembers={},
   diskDirs={},
+  customModelFiles={},
   settings={},
   trajectories={},
   summaries={},
@@ -119,6 +121,21 @@ export function backendHarness({
   const source = stripEsmSyntax(sourceText ?? loadCombinedBackendSource(), mainUrl);
   const state={calls:[],errors:[],saves:[],settings,trajectories,summaries,transcripts,transcriptMtimeMs:1,swarmMembers,swarmMembersMtimeMs:1,userStatus,quotaSummary,localCatalog,remoteCatalog,pluginManifest,hasGitDir,gitConfigText,deepStats,deepStatsMtimeMs:1};
   const pendingTmpWrites = new Map();
+  // 自定义模型相关文件（custom_model_identities.json / custom_models.json /
+  // custom-model-pricing.json）按文件名注入，模拟本机 Antigravity 数据目录。
+  const CUSTOM_MODEL_FILE_NAMES = new Set([
+    'custom_model_identities.json',
+    'custom_models.json',
+    'custom-model-pricing.json',
+  ]);
+  const lookupCustomModelFile = (norm) => {
+    const base = norm.slice(norm.lastIndexOf('/') + 1);
+    if (!CUSTOM_MODEL_FILE_NAMES.has(base)) return null;
+    if (!Object.prototype.hasOwnProperty.call(customModelFiles, base)) return null;
+    const value = customModelFiles[base];
+    if (value === null || value === undefined) return null;
+    return { base, text: typeof value === 'string' ? value : JSON.stringify(value) };
+  };
   const commitSave = (p, s) => {
     const norm = String(p).replace(/\\/g, '/');
     const parsed = typeof s === 'string' ? JSON.parse(s) : s;
@@ -158,6 +175,7 @@ export function backendHarness({
     spawnSync:()=>({status:1,stdout:'',stderr:''}),
     existsSync:p=>{
       const norm = String(p).replace(/\\/g, '/');
+      if (lookupCustomModelFile(norm)) return true;
       if (norm.endsWith('settings.json') || norm.endsWith('trajectory_usage_cache.json')) return true;
       if (norm.endsWith('/antigravity/brain/.deep_stats_cache.json')) return Boolean(state.deepStats);
       if (norm.endsWith('pricing-catalog.json')) return Boolean(state.localCatalog);
@@ -185,6 +203,8 @@ export function backendHarness({
     },
     statSync:(p, opts)=>{
       const norm = String(p).replace(/\\/g, '/');
+      const customStat = lookupCustomModelFile(norm);
+      if (customStat) return {mtimeMs:1,size:Buffer.byteLength(customStat.text,'utf8')};
       if (opts?.throwIfNoEntry === false && !ctx.existsSync(p)) return undefined;
       if (norm.endsWith('/.system_generated/logs/transcript.jsonl')) {
         const m = norm.match(/\/brain\/([^/]+)\/\.system_generated\/logs\/transcript\.jsonl$/i);
@@ -214,6 +234,8 @@ export function backendHarness({
     readlinkSync:()=>'',
     readFileSync:p=>{
       const norm = String(p).replace(/\\/g, '/');
+      const customRead = lookupCustomModelFile(norm);
+      if (customRead) return customRead.text;
       if (norm.endsWith('/.system_generated/logs/transcript.jsonl')) {
         const m = norm.match(/\/brain\/([^/]+)\/\.system_generated\/logs\/transcript\.jsonl$/i);
         const lines = m && state.transcripts?.[m[1]];
@@ -268,6 +290,6 @@ export function backendHarness({
       return {ok:true,json:async()=>data};
     },
   };
-  vm.runInNewContext(source+'\n globalThis.api={buildTelemetryPayloadInternal,executeTelemetryAction,dispatchBridgeApiRequest,executeAccountCredentialAction,callLsRpc,getDefaultCloudCodeProxyStatus,computeStepCost,resolveModelInfo,resolvePricingAt,inferFamilyFromProviderOrKey,isNeonModelIdentifier,isArgonModelIdentifier,isCarbonModelIdentifier,getBaseModelLabel,formatUpstreamModelId,PLACEHOLDER_MAP,normalizeQuotaFraction,classifyOfficialBucketWindow,classifyQuotaPoolIdentity,buildOfficialQuotaPools,resolveTimeWindow,sanitizeCatalogPayload,rebuildActiveCatalog,getPricingPhaseEpoch,detectCustomGitForkRepo,persistTrajectoryCacheIfNeeded,flushTrajectoryCacheNow,getCachedTrajectory,listCachedTrajectoryEntries,hasPendingTrajectoryCacheSave,syncCloudCatalog,getCloudStatus,isValidSemver,compareSemver,performPluginUpdate,resolveMigratedGitRemoteUrl,loadSettings,executeSettingsAction,executeModelContextWindowAction,executeResetSettingsAction,executeRebuildCacheAction,clearRuntimeCaches,normalizeTopbarCapsuleSlots,normalizeContextAgentMode,normalizeCliStatusLineSlots,resolveEffectiveCliStatusLineSlots,normalizeHoverModules,normalizeOverviewModules,normalizeOverviewMetrics,normalizeStepTableColumns,normalizeStepTokenComboFormat,parseStepTokenComboSegments,normalizeModelDisplayMode,normalizePopoverWidthMode,normalizePopoverWidth,normalizeStandalonePort,normalizeAutoConfigureLaunch,normalizeEnableRemoteSshTelemetry,parseIdeRemoteAuthority,setStandalonePortListener,parseAnnotationPbtxtTitle,readLocalSummarySnapshot,readLocalSqliteTrajectory,computeSqliteWalSig,getLocalCacheRebuildStatus,stopLocalBackgroundCacheRebuild,buildCliStatusSnapshot,buildCliStatusLineCommand,isManagedCliStatusLineCommand,extractManagedCliStatusLineFlags,getCliStatusLineRuntimeStatus,applyCliStatusLineToSettingsObject,cliDisplayWidth,parseCliModelAndEffort,formatCliStatusLineCapsule,registerRemoteEndpoint,getRegisteredRemoteEndpoint,resolveEndpointContext,clearRemoteEndpointCaches,clearRemoteEndpointRegistry,setRemoteWindowRpcInvoker,setLoopbackHttpsRequester,getEndpointCacheStore,pruneStaleRemoteEndpoints,trackEndpointRequestStart,trackEndpointRequestEnd,shouldRemoteEndpointPreferTier2,markRemoteEndpointPreferTier2};',ctx);
+  vm.runInNewContext(source+'\n globalThis.api={buildTelemetryPayloadInternal,executeTelemetryAction,dispatchBridgeApiRequest,executeAccountCredentialAction,callLsRpc,getDefaultCloudCodeProxyStatus,computeStepCost,resolveModelInfo,resolvePricingAt,inferFamilyFromProviderOrKey,isNeonModelIdentifier,isArgonModelIdentifier,isCarbonModelIdentifier,getBaseModelLabel,formatUpstreamModelId,PLACEHOLDER_MAP,MODEL_PRICING,normalizeQuotaFraction,classifyOfficialBucketWindow,classifyQuotaPoolIdentity,buildOfficialQuotaPools,resolveTimeWindow,sanitizeCatalogPayload,rebuildActiveCatalog,getPricingPhaseEpoch,detectCustomGitForkRepo,persistTrajectoryCacheIfNeeded,flushTrajectoryCacheNow,getCachedTrajectory,listCachedTrajectoryEntries,hasPendingTrajectoryCacheSave,syncCloudCatalog,getCloudStatus,isValidSemver,compareSemver,performPluginUpdate,resolveMigratedGitRemoteUrl,loadSettings,executeSettingsAction,executeModelContextWindowAction,executeResetSettingsAction,executeRebuildCacheAction,clearRuntimeCaches,normalizeTopbarCapsuleSlots,normalizeContextAgentMode,normalizeCliStatusLineSlots,resolveEffectiveCliStatusLineSlots,normalizeHoverModules,normalizeOverviewModules,normalizeOverviewMetrics,normalizeStepTableColumns,normalizeStepTokenComboFormat,parseStepTokenComboSegments,normalizeModelDisplayMode,normalizePopoverWidthMode,normalizePopoverWidth,normalizeStandalonePort,normalizeAutoConfigureLaunch,normalizeEnableRemoteSshTelemetry,parseIdeRemoteAuthority,setStandalonePortListener,parseAnnotationPbtxtTitle,readLocalSummarySnapshot,readLocalSqliteTrajectory,computeSqliteWalSig,getLocalCacheRebuildStatus,stopLocalBackgroundCacheRebuild,buildCliStatusSnapshot,buildCliStatusLineCommand,isManagedCliStatusLineCommand,extractManagedCliStatusLineFlags,getCliStatusLineRuntimeStatus,applyCliStatusLineToSettingsObject,cliDisplayWidth,parseCliModelAndEffort,formatCliStatusLineCapsule,registerRemoteEndpoint,getRegisteredRemoteEndpoint,resolveEndpointContext,clearRemoteEndpointCaches,clearRemoteEndpointRegistry,setRemoteWindowRpcInvoker,setLoopbackHttpsRequester,getEndpointCacheStore,pruneStaleRemoteEndpoints,trackEndpointRequestStart,trackEndpointRequestEnd,shouldRemoteEndpointPreferTier2,markRemoteEndpointPreferTier2,buildCustomCatalogOverlay,inferCustomModelFamily,getCustomModelEntry,isCustomModelKey,sanitizeCustomPricingEntry,loadCustomModelPricing,getCustomCatalogFingerprint,getCustomModelStatus,refreshCustomModelCatalog,loadCustomModelRegistry,CUSTOM_MODEL_PRICING_FILE};',ctx);
   return {...ctx.api,state};
 }

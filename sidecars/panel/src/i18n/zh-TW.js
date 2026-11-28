@@ -53,6 +53,7 @@ export const I18N_MESSAGES_ZH_TW = Object.freeze({
   "fmt.speedInvalidOutput": "無有效輸出",
   "fmt.speedInconsistent": "耗時資料異常",
   "fmt.speedShort": "耗時過短 (<0.5s)",
+  "fmt.speedTokensUnavailable": "未回報輸出 Token",
   "fmt.speedLegacy": "舊版快取紀錄",
   "fmt.sampleSteps": "{valid}/{total} 步",
   "fmt.resetUnknown": "未知重設時間",

@@ -21,6 +21,77 @@ export const MIN_SPEED_DURATION_SECONDS = 0.5;
 export const MIN_MEAN_OUTPUT_TOKENS = 50;
 
 /**
+ * 输出 Token 估算系数（UTF-8 字节 / Token）。
+ *
+ * 自定义模型（经本地代理或第三方通道转发）在 protobuf `usage` 中**不上报** `outputTokens`，
+ * 导致其 Output Speed 恒为 0。此系数用于按响应载荷字节估算输出量，仅参与测速，绝不参与计费。
+ * 取值依据：对本机 83 个「同时具备原生 outputTokens 与完整响应载荷」的官方模型步骤实测标定，
+ * `bytes/3` 的中位比值为 0.65（系统性低估），`bytes/2` 的中位比值为 0.97、
+ * 分位区间 p10=0.48 / p90=1.56，故取 2 使逐步骤速率的中位数无偏。
+ */
+export const OUTPUT_ESTIMATE_BYTES_PER_TOKEN = 2;
+
+/**
+ * 统计单个步骤「模型实际生成内容」的 UTF-8 字节数（响应正文 + 思考内容 + 工具调用参数）。
+ *
+ * 两种数据来源：
+ * 1. `keepFullText` 路径（运行中轨迹尾部 / 活体尾窗 / transcript 回退）：直接取文本字节数；
+ * 2. 精简解码路径：protobuf 长度前缀已给出精确字节数，由解码器记录在
+ *    `responseBytes` / `thinkingBytes` / `toolArgsBytes` 上，无需保留正文即可估算。
+ *
+ * @param {object} step 原始轨迹步骤
+ * @returns {number} 生成内容字节数，无可用证据时返回 0
+ */
+export function measureStepOutputBytes(step) {
+  const p = step?.plannerResponse;
+  if (!p || typeof p !== 'object') return 0;
+  const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+
+  const byteHintTotal = num(p.responseBytes) + num(p.thinkingBytes) + num(p.toolArgsBytes);
+  if (byteHintTotal > 0) {
+    const metaArgs = step?.metadata?.toolCall?.argumentsJson;
+    const metaArgsBytes = typeof metaArgs === 'string' ? Buffer.byteLength(metaArgs, 'utf8') : 0;
+    return byteHintTotal + Math.max(0, metaArgsBytes - num(p.toolArgsBytes));
+  }
+
+  // `response === '1'` 是精简解码为「存在正文」设置的占位哨兵，不含真实长度信息
+  const isResponseSentinel = p.response === '1' && !p.modifiedResponse;
+  const pickText = (preferred, fallback) => {
+    if (typeof preferred === 'string' && preferred) return preferred;
+    if (!fallback || typeof fallback !== 'string') return '';
+    return fallback;
+  };
+  const responseBytes = isResponseSentinel ? 0 : Buffer.byteLength(pickText(p.modifiedResponse, p.response), 'utf8');
+  const thinkingBytes = Buffer.byteLength(pickText(p.rawThinking, p.thinking), 'utf8');
+  let argsBytes = 0;
+  if (Array.isArray(p.toolCalls)) {
+    for (const tc of p.toolCalls) {
+      if (typeof tc?.argumentsJson === 'string') {
+        argsBytes += Buffer.byteLength(tc.argumentsJson, 'utf8');
+      } else {
+        argsBytes += num(tc?.argumentsBytes);
+      }
+    }
+  }
+  const metaArgs = step?.metadata?.toolCall?.argumentsJson;
+  if (typeof metaArgs === 'string') {
+    argsBytes = Math.max(argsBytes, Buffer.byteLength(metaArgs, 'utf8'));
+  }
+  return responseBytes + thinkingBytes + argsBytes;
+}
+
+/**
+ * 估算单个步骤的输出 Token 数（仅在 protobuf `usage` 整块缺失时使用）。
+ *
+ * @param {object} step 原始轨迹步骤
+ * @returns {number} 估算输出 Token 数，无可用文本证据时返回 0
+ */
+export function estimateStepOutputTokens(step) {
+  const bytes = measureStepOutputBytes(step);
+  return bytes > 0 ? Math.ceil(bytes / OUTPUT_ESTIMATE_BYTES_PER_TOKEN) : 0;
+}
+
+/**
  * 解析 ISO-8601 时间戳字符串为亚毫秒精度的浮点毫秒时间戳。
  * 标准 `Date.parse` 仅保留到整数毫秒，本函数额外提取小数部分以保留亚毫秒精度。
  *
@@ -1459,6 +1530,16 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     const thinkingDurationSec = duration(p.thinkingDuration);
 
     // 先校验状态、耗时与 Token 合法性，再判定压缩步与短样本。
+    // 自定义模型（经本地代理/第三方通道转发）在 protobuf `usage` 中**整块缺失**：
+    // 实测本机 987 个自定义步骤的 inputTokens / cacheReadTokens / outputTokens 全为 0，
+    // 而 729 个官方步骤无一例全零。因此以「usage 整块为零」作为唯一估算触发条件，
+    // 既能为自定义模型补出测速分子，又不会篡改官方模型「输出为 0 就是 0」的语义。
+    // 估算值只用于测速，计费口径的 outputTokens 始终保持原生值。
+    const usageTokensAbsent = inputTokens === 0 && cacheReadTokens === 0 && outputTokens === 0;
+    const estimatedOutputTokens = usageTokensAbsent ? estimateStepOutputTokens(s) : 0;
+    const speedOutputTokens = outputTokens > 0 ? outputTokens : estimatedOutputTokens;
+    const outputTokensSource =
+      outputTokens > 0 ? 'native' : estimatedOutputTokens > 0 ? 'estimated' : 'none';
     let timingReason = null;
     if (s.status === 'CORTEX_STEP_STATUS_CANCELED') {
       timingReason = 'canceled';
@@ -1470,6 +1551,10 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
       timingReason = 'incomplete_or_invalid_timing';
     } else if (!validCount(u.outputTokens)) {
       timingReason = 'invalid_output_tokens';
+    } else if (usageTokensAbsent && !(speedOutputTokens > 0)) {
+      // 仅当 usage 整块缺失（自定义模型）且载荷中也没有任何可估算字节时才判为「未上报」；
+      // 官方模型原生上报的 0 输出仍视为真实的 0 tok/s，不被改写为不可用。
+      timingReason = 'tokens_unavailable';
     } else if (totalDurationSec < MIN_SPEED_DURATION_SECONDS) {
       timingReason = 'short_timing';
     } else if (
@@ -1480,9 +1565,9 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     }
 
     const totalTokPerSec =
-      timingReason === null ? outputTokens / totalDurationSec : null;
+      timingReason === null ? speedOutputTokens / totalDurationSec : null;
     const shortOutputSample =
-      totalTokPerSec !== null && outputTokens < MIN_MEAN_OUTPUT_TOKENS;
+      totalTokPerSec !== null && speedOutputTokens < MIN_MEAN_OUTPUT_TOKENS;
     const speedReason =
       timingReason ||
       (isCompactionStep
@@ -1563,6 +1648,7 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
       inputTokens,
       cacheReadTokens,
       outputTokens,
+      ...(usageTokensAbsent ? { estimatedOutputTokens, outputTokensSource } : {}),
       thinkingTokens,
       responseTokens,
       estimatedContextTokens: Number(
@@ -1581,7 +1667,12 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
       thinkingDurationSec,
       totalDurationSec,
       totalTokPerSec,
-      speedBasis: totalTokPerSec === null ? 'unavailable' : 'request_total',
+      speedBasis:
+        totalTokPerSec === null
+          ? 'unavailable'
+          : outputTokensSource === 'estimated'
+            ? 'estimated_output'
+            : 'request_total',
       speedSampleEligible:
         totalTokPerSec !== null && !shortOutputSample && !isCompactionStep,
       speedReason,
@@ -1921,12 +2012,13 @@ export function speedMetric(step) {
 
   return {
     value: step.totalTokPerSec,
-    tokens: step.outputTokens,
+    tokens: step.outputTokens || step.estimatedOutputTokens || 0,
     seconds: step.totalDurationSec,
     eligible:
       step.speedSampleEligible === true &&
       !step.isCompactionStep &&
       !step.isImageGenStep,
+    isEstimated: step.outputTokensSource === 'estimated',
     reason: step.speedReason,
   };
 }
@@ -1941,6 +2033,7 @@ export function createSpeedAccumulator() {
     tokens: 0,
     seconds: 0,
     sampleCount: 0,
+    estimatedSampleCount: 0,
     excludedCount: 0,
     excludedReasons: {},
   };
@@ -1961,6 +2054,7 @@ export function accumulateSpeed(acc, step) {
     acc.tokens += metric.tokens;
     acc.seconds += metric.seconds;
     acc.sampleCount++;
+    if (metric.isEstimated) acc.estimatedSampleCount++;
   } else {
     acc.excludedCount++;
     acc.excludedReasons[metric.reason] =

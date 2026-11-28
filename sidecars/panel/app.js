@@ -1604,6 +1604,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
   'fmt.speedInvalidOutput': '无有效输出',
   'fmt.speedInconsistent': '耗时数据异常',
   'fmt.speedShort': '耗时过短 (<0.5s)',
+  'fmt.speedTokensUnavailable': '未上报输出 Token',
   'fmt.speedLegacy': '旧版缓存记录',
   'fmt.sampleSteps': '{valid}/{total} 步',
   'fmt.resetUnknown': '未知重置时间',
@@ -2871,6 +2872,7 @@ const I18N_MESSAGES_ZH_TW = Object.freeze({
   "fmt.speedInvalidOutput": "無有效輸出",
   "fmt.speedInconsistent": "耗時資料異常",
   "fmt.speedShort": "耗時過短 (<0.5s)",
+  "fmt.speedTokensUnavailable": "未回報輸出 Token",
   "fmt.speedLegacy": "舊版快取紀錄",
   "fmt.sampleSteps": "{valid}/{total} 步",
   "fmt.resetUnknown": "未知重設時間",
@@ -4121,6 +4123,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
   'fmt.speedInvalidOutput': 'No valid output',
   'fmt.speedInconsistent': 'Invalid timing',
   'fmt.speedShort': 'Too brief (<0.5s)',
+  'fmt.speedTokensUnavailable': 'Output tokens not reported',
   'fmt.speedLegacy': 'Legacy cached',
   'fmt.sampleSteps': '{valid}/{total} steps',
   'fmt.resetUnknown': 'Unknown reset',
@@ -5388,6 +5391,7 @@ const I18N_MESSAGES_JA_JP = Object.freeze({
   "fmt.speedInvalidOutput": "有効な出力なし",
   "fmt.speedInconsistent": "計測データ異常",
   "fmt.speedShort": "処理時間が短すぎます (<0.5s)",
+  "fmt.speedTokensUnavailable": "出力トークンが未報告",
   "fmt.speedLegacy": "旧キャッシュ記録",
   "fmt.sampleSteps": "{valid}/{total} 歩",
   "fmt.resetUnknown": "リセット時刻不明",
@@ -6634,6 +6638,7 @@ const I18N_MESSAGES_KO_KR = Object.freeze({
   "fmt.speedInvalidOutput": "유효한 출력 없음",
   "fmt.speedInconsistent": "시간 데이터 이상",
   "fmt.speedShort": "시간 너무 짧음 (<0.5s)",
+  "fmt.speedTokensUnavailable": "출력 토큰 미보고",
   "fmt.speedLegacy": "구버전 캐시 기록",
   "fmt.sampleSteps": "{valid}/{total}단계",
   "fmt.resetUnknown": "초기화 시간 알 수 없음",
@@ -7880,6 +7885,7 @@ const I18N_MESSAGES_DE_DE = Object.freeze({
   "fmt.speedInvalidOutput": "Keine gültige Ausgabe",
   "fmt.speedInconsistent": "Ungültige Zeitmessung",
   "fmt.speedShort": "Zu kurz (<0.5s)",
+  "fmt.speedTokensUnavailable": "Ausgabe-Token nicht gemeldet",
   "fmt.speedLegacy": "Alter Cache-Eintrag",
   "fmt.sampleSteps": "{valid}/{total} Schr.",
   "fmt.resetUnknown": "Reset unbekannt",
@@ -9126,6 +9132,7 @@ const I18N_MESSAGES_FR_FR = Object.freeze({
   "fmt.speedInvalidOutput": "Aucune sortie valide",
   "fmt.speedInconsistent": "Chrono invalide",
   "fmt.speedShort": "Trop bref (<0.5s)",
+  "fmt.speedTokensUnavailable": "Tokens de sortie non signalés",
   "fmt.speedLegacy": "Cache hérité",
   "fmt.sampleSteps": "{valid}/{total} étapes",
   "fmt.resetUnknown": "Réinit. inconnue",
@@ -12291,8 +12298,9 @@ function formatMetric(value, unit = '') {
   return `${numStr}${unit}`;
 }
 
-function formatSpeedMetric(value, unit = ' tok/s') {
-  return formatMetric(value, unit);
+function formatSpeedMetric(value, unit = ' tok/s', { approximate = false } = {}) {
+  const base = formatMetric(value, unit);
+  return approximate && base !== '—' ? `≈${base}` : base;
 }
 
 function formatCachePct(value) {
@@ -12497,6 +12505,7 @@ const SPEED_REASON_LABELS = {
   invalid_output_tokens: 'fmt.speedInvalidOutput',
   inconsistent_timing: 'fmt.speedInconsistent',
   short_timing: 'fmt.speedShort',
+  tokens_unavailable: 'fmt.speedTokensUnavailable',
   legacy_cache: 'fmt.speedLegacy',
 };
 
@@ -13923,7 +13932,7 @@ function buildStepDiagnosticMarkdown(
     ...(modelInfo.title && modelInfo.title !== modelInfo.text
       ? [`- **Model ID**: \`${modelInfo.title}\``]
       : []),
-    `- **Speed / Timing**: ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | TTFT ${formatMetric(st.ttftSec, 's')} | Total ${wf ? formatTimingDetailSec(wf.totalSec) : '—'}${st.selectedSpeedReason ? ` (${speedReasonText(st.selectedSpeedReason) || st.selectedSpeedReason})` : ''}`,
+    `- **Speed / Timing**: ${formatSpeedMetric(st.tokPerSec, ' tok/s', { approximate: st.isEstOutput === true })} | TTFT ${formatMetric(st.ttftSec, 's')} | Total ${wf ? formatTimingDetailSec(wf.totalSec) : '—'}${st.selectedSpeedReason ? ` (${speedReasonText(st.selectedSpeedReason) || st.selectedSpeedReason})` : ''}`,
     `- **Tokens**: Input ${formatTokensPrecise(st.inputTokens || 0)} | Cache ${formatTokensPrecise(st.cacheReadTokens || 0)} (${cachePct}) | Output ${formatTokensPrecise(st.outputTokens || 0)} (Think ${formatTokensPrecise(st.thinkingTokens || 0)} / Reply ${formatTokensPrecise(st.responseTokens || 0)})`,
     `- **Context / Cost**: ${formatTokensPrecise(ctxTok)}${ctxDelta} | ${formatUsd(st.costUsd, { precise: true })}`,
   ];
@@ -15074,6 +15083,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
   let tpsTokSum = 0;
   let tpsSecSum = 0;
   let tpsCnt = 0;
+  let tpsEstimatedCnt = 0;
   let ttftSum = 0;
   let ttftCnt = 0;
   let anomSteps = 0;
@@ -15086,7 +15096,10 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     if (!st) continue;
     const inTok = Math.max(0, Number(st.inputTokens || 0));
     const cacheTok = Math.max(0, Number(st.cacheReadTokens || 0));
+
     const outTok = Math.max(0, Number(st.outputTokens || 0));
+    const speedOutTok =
+      outTok > 0 ? outTok : Math.max(0, Number(st.estimatedOutputTokens || 0));
     const thinkTok = Math.max(0, Number(st.thinkingTokens || 0));
     const replyTok =
       st.responseTokens != null
@@ -15109,14 +15122,15 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     const validTps =
       !st.isCompactionStep &&
       !st.isImageGenStep &&
-      outTok >= 50 &&
+      speedOutTok >= 50 &&
       !st.selectedSpeedReason &&
       Number.isFinite(Number(st.tokPerSec)) &&
       Number(st.tokPerSec) > 0;
+    const isEstTps = validTps && st.isEstOutput === true;
     const stepSpeedSec = validTps
       ? st.totalDurationSec != null && Number(st.totalDurationSec) >= 0.5
         ? Number(st.totalDurationSec)
-        : outTok / Number(st.tokPerSec)
+        : speedOutTok / Number(st.tokPerSec)
       : 0;
     const validTtft =
       !st.isCompactionStep &&
@@ -15125,9 +15139,10 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
       Number.isFinite(Number(st.ttftSec)) &&
       Number(st.ttftSec) >= 0;
     if (validTps && stepSpeedSec > 0) {
-      tpsTokSum += outTok;
+      tpsTokSum += speedOutTok;
       tpsSecSum += stepSpeedSec;
       tpsCnt += 1;
+      if (isEstTps) tpsEstimatedCnt += 1;
     }
     if (validTtft) {
       ttftSum += Number(st.ttftSec);
@@ -15154,6 +15169,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
         tpsTokSum: 0,
         tpsSecSum: 0,
         tpsCnt: 0,
+        tpsEstimatedCnt: 0,
         ttftSum: 0,
         ttftCnt: 0,
       };
@@ -15165,9 +15181,10 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     mAcc.outTok += outTok;
     if (Number.isFinite(cost) && cost > 0) mAcc.cost += cost;
     if (validTps && stepSpeedSec > 0) {
-      mAcc.tpsTokSum += outTok;
+      mAcc.tpsTokSum += speedOutTok;
       mAcc.tpsSecSum += stepSpeedSec;
       mAcc.tpsCnt += 1;
+      if (isEstTps) mAcc.tpsEstimatedCnt += 1;
     }
     if (validTtft) {
       mAcc.ttftSum += Number(st.ttftSec);
@@ -15193,6 +15210,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     tpsTokSum,
     tpsSecSum,
     tpsCnt,
+    tpsEstimatedCnt,
     ttftSum,
     ttftCnt,
     anomSteps,
@@ -15373,6 +15391,7 @@ function buildStepsXlsx(steps, { displaySettings = {}, locale } = {}) {
     const mInfo = resolveModelDisplayInfo(st, displaySettings, { locale: exportLocale });
     const inTok = Math.max(0, Number(st.inputTokens || 0));
     const cacheTok = Math.max(0, Number(st.cacheReadTokens || 0));
+
     const outTok = Math.max(0, Number(st.outputTokens || 0));
     const thinkTok = Math.max(0, Number(st.thinkingTokens || 0));
     const replyTok =
@@ -15552,7 +15571,11 @@ function buildStepsMarkdownReport(
   const totalTok = agg.sumIn + agg.sumCache + agg.sumOut;
   const cacheHitPct = formatPctNumber(computeCacheHitRatio(agg.sumIn, agg.sumCache) * 100);
   const avgTps =
-    agg.tpsSecSum > 0 ? formatSpeedMetric(agg.tpsTokSum / agg.tpsSecSum, ' tok/s') : '—';
+    agg.tpsSecSum > 0
+      ? formatSpeedMetric(agg.tpsTokSum / agg.tpsSecSum, ' tok/s', {
+          approximate: agg.tpsEstimatedCnt > 0,
+        })
+      : '—';
   const avgTtft = agg.ttftCnt > 0 ? formatMetric(agg.ttftSum / agg.ttftCnt, 's') : '—';
   const heading = title ? `# ${title}` : tr('report.mdStepsTitle');
 
@@ -15598,7 +15621,11 @@ function buildStepsMarkdownReport(
         withSymbol: true,
       });
       const mTps =
-        m.tpsSecSum > 0 ? formatSpeedMetric(m.tpsTokSum / m.tpsSecSum, ' tok/s') : '—';
+        m.tpsSecSum > 0
+          ? formatSpeedMetric(m.tpsTokSum / m.tpsSecSum, ' tok/s', {
+              approximate: m.tpsEstimatedCnt > 0,
+            })
+          : '—';
       lines.push(
         `| ${escapeMdCell(m.label)} | ${m.calls} | ${formatTokensPrecise(mTotal)} | ${mCache} | ${mTps} | ${formatUsd(m.cost, { precise: m.cost > 0 && m.cost < 0.1 })} |`
       );
@@ -15626,7 +15653,7 @@ function buildStepsMarkdownReport(
           Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0) + Number(st.outputTokens || 0)
       );
       lines.push(
-        `| #${st.stepIndex ?? '—'} | ${timeStr} | ${escapeMdCell(mInfo.text)} | ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | ${formatMetric(st.ttftSec, 's')} | ${formatTokensPrecise(ctxTok)} | ${formatUsd(st.costUsd, { precise: true })} |`
+        `| #${st.stepIndex ?? '—'} | ${timeStr} | ${escapeMdCell(mInfo.text)} | ${formatSpeedMetric(st.tokPerSec, ' tok/s', { approximate: st.isEstOutput === true })} | ${formatMetric(st.ttftSec, 's')} | ${formatTokensPrecise(ctxTok)} | ${formatUsd(st.costUsd, { precise: true })} |`
       );
     }
   }
@@ -28230,7 +28257,9 @@ function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
       icon: 'dot',
       iconSize: 10,
       isPulsing: Boolean(active.isRunning),
-      valueText: formatMetric(active.latestTokPerSec, ' tok/s'),
+      valueText: formatSpeedMetric(active.latestTokPerSec, ' tok/s', {
+        approximate: active.latestSpeedEstimated === true,
+      }),
       valueClass: speedTone ? `cell-value ${speedTone}` : 'cell-value',
       subText: reason
         ? !hasSpeed
@@ -28267,7 +28296,9 @@ function resolveOverviewMetricCell(metricKey, cellCtx = {}) {
       icon: 'pulse',
       iconSize: 11,
       isPulsing: false,
-      valueText: formatMetric(active.avgTokPerSec, ' tok/s'),
+      valueText: formatSpeedMetric(active.avgTokPerSec, ' tok/s', {
+        approximate: active.avgSpeedEstimated === true,
+      }),
       valueClass: avgSpeedTone ? `cell-value ${avgSpeedTone}` : 'cell-value',
       subText: t('ovMetric.subValidSamples', {
         samples: sampleSummary(active.speedSummary),
@@ -33204,7 +33235,7 @@ const STEP_COLUMN_REGISTRY = Object.freeze({
     thLabel: () => t('stepCol.tps.th'),
     optLabel: () => t('stepCol.tps.opt'),
     sigPart: (st, ctx) =>
-      `${st.tokPerSec}:${st.selectedSpeedReason || ''}:${st.anomaly?.count ? 1 : 0}:${isCompactionStepItem(st) ? 1 : 0}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
+      `${st.tokPerSec}:${st.selectedSpeedReason || ''}:${st.isEstOutput ? 1 : 0}:${st.anomaly?.count ? 1 : 0}:${isCompactionStepItem(st) ? 1 : 0}:${ctx?.showStepSpeedColor === true ? 1 : 0}`,
     sortValue: (st) => finiteSortNum(st?.tokPerSec, { allowZero: false }),
     createCell: () => {
       const speedMain = h('strong', {
@@ -33215,7 +33246,10 @@ const STEP_COLUMN_REGISTRY = Object.freeze({
       return { td, refs: { td, speedMain } };
     },
     updateCell: (refs, st, ctx) => {
-      patchText(refs.speedMain, formatSpeedMetric(st.tokPerSec, ' tok/s'));
+      patchText(
+        refs.speedMain,
+        formatSpeedMetric(st.tokPerSec, ' tok/s', { approximate: st.isEstOutput === true })
+      );
       const hasValidSpeed =
         st.tokPerSec != null && Number.isFinite(Number(st.tokPerSec)) && Number(st.tokPerSec) > 0;
       const toneCls =
@@ -49668,6 +49702,7 @@ function mergeSelectedAgentUnits(units) {
           _speedTokens: 0,
           _speedSeconds: 0,
           _speedSampleCount: 0,
+          _speedEstimatedSampleCount: 0,
           _speedExcludedCount: 0,
           _speedExcludedReasons: {},
           _ttftWeightedSum: 0,
@@ -49744,6 +49779,10 @@ function mergeSelectedAgentUnits(units) {
       if (m.speedSummary) {
         acc._hasAnySpeedSummary = true;
         acc._speedSampleCount += Math.max(0, Number(m.speedSummary.sampleCount || 0));
+        acc._speedEstimatedSampleCount += Math.max(
+          0,
+          Number(m.speedSummary.estimatedSampleCount || 0)
+        );
         acc._speedExcludedCount += Math.max(0, Number(m.speedSummary.excludedCount || 0));
         if (m.speedSummary.excludedReasons && typeof m.speedSummary.excludedReasons === 'object') {
           for (const [rk, rv] of Object.entries(m.speedSummary.excludedReasons)) {
@@ -49806,6 +49845,7 @@ function mergeSelectedAgentUnits(units) {
         costUsd: +acc.costUsd.toFixed(6),
         unpricedCalls: acc.unpricedCalls,
         avgTokPerSec: rawAvgTps !== null ? +rawAvgTps.toFixed(1) : null,
+        avgSpeedEstimated: acc._speedEstimatedSampleCount > 0,
         avgTtftSec:
           acc._ttftWeight > 0 ? +(acc._ttftWeightedSum / acc._ttftWeight).toFixed(1) : null,
         ttftSampleCount: acc._ttftSampleCount,
@@ -49815,6 +49855,7 @@ function mergeSelectedAgentUnits(units) {
                 tokens: acc._speedTokens,
                 seconds: +acc._speedSeconds.toFixed(6),
                 sampleCount: acc._speedSampleCount,
+                estimatedSampleCount: acc._speedEstimatedSampleCount,
                 excludedCount: acc._speedExcludedCount,
                 excludedReasons: acc._speedExcludedReasons,
                 avgTokPerSec: rawAvgTps,
@@ -51212,7 +51253,9 @@ const StepsDetailView = defineComponent({
           patchText(
             refs.perfEl,
             t('steps.modelPerfFoot', {
-              tps: formatSpeedMetric(m.avgTokPerSec, ' tok/s'),
+              tps: formatSpeedMetric(m.avgTokPerSec, ' tok/s', {
+                approximate: m.avgSpeedEstimated === true,
+              }),
               ttft: formatMetric(resolvedAvgTtft, 's'),
               cache: resolvedCachePct,
             })

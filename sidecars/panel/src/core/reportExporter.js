@@ -208,6 +208,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
   let tpsTokSum = 0;
   let tpsSecSum = 0;
   let tpsCnt = 0;
+  let tpsEstimatedCnt = 0;
   let ttftSum = 0;
   let ttftCnt = 0;
   let anomSteps = 0;
@@ -220,7 +221,11 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     if (!st) continue;
     const inTok = Math.max(0, Number(st.inputTokens || 0));
     const cacheTok = Math.max(0, Number(st.cacheReadTokens || 0));
+    // 计费口径的 Output 保持原生值；自定义模型未上报 outputTokens 时，仅测速分子使用估算值，
+    // 以免导出报告的 Token 总量与面板账单口径不一致。
     const outTok = Math.max(0, Number(st.outputTokens || 0));
+    const speedOutTok =
+      outTok > 0 ? outTok : Math.max(0, Number(st.estimatedOutputTokens || 0));
     const thinkTok = Math.max(0, Number(st.thinkingTokens || 0));
     const replyTok =
       st.responseTokens != null
@@ -243,14 +248,15 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     const validTps =
       !st.isCompactionStep &&
       !st.isImageGenStep &&
-      outTok >= 50 &&
+      speedOutTok >= 50 &&
       !st.selectedSpeedReason &&
       Number.isFinite(Number(st.tokPerSec)) &&
       Number(st.tokPerSec) > 0;
+    const isEstTps = validTps && st.isEstOutput === true;
     const stepSpeedSec = validTps
       ? st.totalDurationSec != null && Number(st.totalDurationSec) >= 0.5
         ? Number(st.totalDurationSec)
-        : outTok / Number(st.tokPerSec)
+        : speedOutTok / Number(st.tokPerSec)
       : 0;
     const validTtft =
       !st.isCompactionStep &&
@@ -259,9 +265,10 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
       Number.isFinite(Number(st.ttftSec)) &&
       Number(st.ttftSec) >= 0;
     if (validTps && stepSpeedSec > 0) {
-      tpsTokSum += outTok;
+      tpsTokSum += speedOutTok;
       tpsSecSum += stepSpeedSec;
       tpsCnt += 1;
+      if (isEstTps) tpsEstimatedCnt += 1;
     }
     if (validTtft) {
       ttftSum += Number(st.ttftSec);
@@ -288,6 +295,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
         tpsTokSum: 0,
         tpsSecSum: 0,
         tpsCnt: 0,
+        tpsEstimatedCnt: 0,
         ttftSum: 0,
         ttftCnt: 0,
       };
@@ -299,9 +307,10 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     mAcc.outTok += outTok;
     if (Number.isFinite(cost) && cost > 0) mAcc.cost += cost;
     if (validTps && stepSpeedSec > 0) {
-      mAcc.tpsTokSum += outTok;
+      mAcc.tpsTokSum += speedOutTok;
       mAcc.tpsSecSum += stepSpeedSec;
       mAcc.tpsCnt += 1;
+      if (isEstTps) mAcc.tpsEstimatedCnt += 1;
     }
     if (validTtft) {
       mAcc.ttftSum += Number(st.ttftSec);
@@ -327,6 +336,7 @@ function summarizeStepsForExport(list, displaySettings, exportLocale) {
     tpsTokSum,
     tpsSecSum,
     tpsCnt,
+    tpsEstimatedCnt,
     ttftSum,
     ttftCnt,
     anomSteps,
@@ -551,6 +561,8 @@ export function buildStepsXlsx(steps, { displaySettings = {}, locale } = {}) {
     const mInfo = resolveModelDisplayInfo(st, displaySettings, { locale: exportLocale });
     const inTok = Math.max(0, Number(st.inputTokens || 0));
     const cacheTok = Math.max(0, Number(st.cacheReadTokens || 0));
+    // 计费口径的 Output 保持原生值；自定义模型未上报 outputTokens 时，仅测速分子使用估算值，
+    // 以免导出报告的 Token 总量与面板账单口径不一致。
     const outTok = Math.max(0, Number(st.outputTokens || 0));
     const thinkTok = Math.max(0, Number(st.thinkingTokens || 0));
     const replyTok =
@@ -737,7 +749,11 @@ export function buildStepsMarkdownReport(
   const totalTok = agg.sumIn + agg.sumCache + agg.sumOut;
   const cacheHitPct = formatPctNumber(computeCacheHitRatio(agg.sumIn, agg.sumCache) * 100);
   const avgTps =
-    agg.tpsSecSum > 0 ? formatSpeedMetric(agg.tpsTokSum / agg.tpsSecSum, ' tok/s') : '—';
+    agg.tpsSecSum > 0
+      ? formatSpeedMetric(agg.tpsTokSum / agg.tpsSecSum, ' tok/s', {
+          approximate: agg.tpsEstimatedCnt > 0,
+        })
+      : '—';
   const avgTtft = agg.ttftCnt > 0 ? formatMetric(agg.ttftSum / agg.ttftCnt, 's') : '—';
   const heading = title ? `# ${title}` : tr('report.mdStepsTitle');
 
@@ -783,7 +799,11 @@ export function buildStepsMarkdownReport(
         withSymbol: true,
       });
       const mTps =
-        m.tpsSecSum > 0 ? formatSpeedMetric(m.tpsTokSum / m.tpsSecSum, ' tok/s') : '—';
+        m.tpsSecSum > 0
+          ? formatSpeedMetric(m.tpsTokSum / m.tpsSecSum, ' tok/s', {
+              approximate: m.tpsEstimatedCnt > 0,
+            })
+          : '—';
       lines.push(
         `| ${escapeMdCell(m.label)} | ${m.calls} | ${formatTokensPrecise(mTotal)} | ${mCache} | ${mTps} | ${formatUsd(m.cost, { precise: m.cost > 0 && m.cost < 0.1 })} |`
       );
@@ -811,7 +831,7 @@ export function buildStepsMarkdownReport(
           Number(st.inputTokens || 0) + Number(st.cacheReadTokens || 0) + Number(st.outputTokens || 0)
       );
       lines.push(
-        `| #${st.stepIndex ?? '—'} | ${timeStr} | ${escapeMdCell(mInfo.text)} | ${formatSpeedMetric(st.tokPerSec, ' tok/s')} | ${formatMetric(st.ttftSec, 's')} | ${formatTokensPrecise(ctxTok)} | ${formatUsd(st.costUsd, { precise: true })} |`
+        `| #${st.stepIndex ?? '—'} | ${timeStr} | ${escapeMdCell(mInfo.text)} | ${formatSpeedMetric(st.tokPerSec, ' tok/s', { approximate: st.isEstOutput === true })} | ${formatMetric(st.ttftSec, 's')} | ${formatTokensPrecise(ctxTok)} | ${formatUsd(st.costUsd, { precise: true })} |`
       );
     }
   }

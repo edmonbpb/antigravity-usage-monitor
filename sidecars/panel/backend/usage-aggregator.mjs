@@ -463,6 +463,7 @@ function finalizeModelBreakdownMap(perModelStats) {
           avgTtftSec,
           ttftSampleCount,
           avgTokPerSec: roundMetric(finishedSpeed.avgTokPerSec),
+          avgSpeedEstimated: finishedSpeed.estimatedSampleCount > 0,
           speedSummary: finishedSpeed,
           ...(hasAnomalies
             ? {

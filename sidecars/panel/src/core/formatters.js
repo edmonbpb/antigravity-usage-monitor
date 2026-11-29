@@ -284,6 +284,7 @@ const SPEED_REASON_LABELS = {
   short_timing: 'fmt.speedShort',
   tokens_unavailable: 'fmt.speedTokensUnavailable',
   legacy_cache: 'fmt.speedLegacy',
+  live: 'fmt.speedLive',
 };
 
 export function speedReasonText(reason) {

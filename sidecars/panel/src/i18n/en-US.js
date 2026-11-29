@@ -62,6 +62,7 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'fmt.speedShort': 'Too brief (<0.5s)',
   'fmt.speedTokensUnavailable': 'Output tokens not reported',
   'fmt.speedLegacy': 'Legacy cached',
+  'fmt.speedLive': 'Live (in progress)',
   'fmt.sampleSteps': '{valid}/{total} steps',
   'fmt.resetUnknown': 'Unknown reset',
   'fmt.resetSoon': 'Resetting soon',

@@ -55,6 +55,7 @@ export const I18N_MESSAGES_KO_KR = Object.freeze({
   "fmt.speedShort": "시간 너무 짧음 (<0.5s)",
   "fmt.speedTokensUnavailable": "출력 토큰 미보고",
   "fmt.speedLegacy": "구버전 캐시 기록",
+  "fmt.speedLive": "실시간(생성 중)",
   "fmt.sampleSteps": "{valid}/{total}단계",
   "fmt.resetUnknown": "초기화 시간 알 수 없음",
   "fmt.resetSoon": "곧 초기화",

@@ -55,6 +55,7 @@ export const I18N_MESSAGES_JA_JP = Object.freeze({
   "fmt.speedShort": "処理時間が短すぎます (<0.5s)",
   "fmt.speedTokensUnavailable": "出力トークンが未報告",
   "fmt.speedLegacy": "旧キャッシュ記録",
+  "fmt.speedLive": "ライブ（生成中）",
   "fmt.sampleSteps": "{valid}/{total} 歩",
   "fmt.resetUnknown": "リセット時刻不明",
   "fmt.resetSoon": "まもなくリセット",

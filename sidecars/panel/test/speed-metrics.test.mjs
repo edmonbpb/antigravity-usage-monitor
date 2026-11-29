@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {extractContextBreakdown, extractLiveActivity, extractModelSteps, normalizeCachedStep, speedMetric, summarizeSpeed, summarizeTtft} from '../trajectory-metrics.mjs';
+import {extractContextBreakdown, extractLiveActivity, extractModelSteps, LIVE_SPEED_MAX_ELAPSED_SECONDS, normalizeCachedStep, speedMetric, summarizeSpeed, summarizeTtft} from '../trajectory-metrics.mjs';
 
 function sample({total=12,ttft='2s',stream='10s',output=1100,thinking=100,response=1000,
   thinkingDuration='4s',tools=false,text=true,status='CORTEX_STEP_STATUS_DONE'}={}) {
@@ -405,4 +405,101 @@ test('extractContextBreakdown parses split top-level SKILLS, RULES, SUBAGENTS, a
   assert.equal(breakdown.toolResultsTokens, 105867);
   assert.equal(breakdown.messagesTokens, 126431);
   assert.equal(breakdown.totalTokens, 148852);
+});
+
+// ---------------------------------------------------------------------------
+// 实时生成中的输出速度（live）
+// ---------------------------------------------------------------------------
+
+// 构造一个「正在生成中」的步骤：没有 finishedGeneratingAt / completedAt，
+// 因此 isComplete=false、speedReason='incomplete_or_invalid_timing'。
+function liveStep({elapsedSec=10,bytes=400,status='CORTEX_STEP_STATUS_GENERATING',output=null}={}){
+  const createdAt=new Date(Date.now()-elapsedSec*1000).toISOString();
+  const s={status,type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',metadata:{createdAt,viewableAt:createdAt,
+    modelUsage:{inputTokens:'0',cacheReadTokens:'0',outputTokens:output===null?'0':String(output)}},
+    plannerResponse:{response:bytes>0?'x'.repeat(bytes):'',thinkingDuration:'1s',toolCalls:[]}};
+  const gm={stepIndices:[0],chatModel:{}};
+  return extractModelSteps([s],[gm])[0];
+}
+
+test('a step that is still generating reports a live output rate instead of no speed at all',()=>{
+  const step=liveStep({elapsedSec:10,bytes:400});
+  assert.equal(step.isComplete,false);
+  assert.equal(step.speedReason,'incomplete_or_invalid_timing');
+  assert.equal(step.estimatedOutputTokens,200);
+  const metric=speedMetric(step);
+  assert.equal(metric.reason,'live');
+  assert.equal(metric.eligible,false);
+  assert.equal(metric.isEstimated,true);
+  assert.equal(metric.tokens,200);
+  assert.ok(Math.abs(metric.value-20)<0.5,`live rate was ${metric.value}`);
+});
+
+test('a live rate never leaks into the session average',()=>{
+  const live=liveStep({elapsedSec:10,bytes:400});
+  const done=parse({output:1000,total:10});
+  const summary=summarizeSpeed([done,live]);
+  assert.equal(summary.sampleCount,1);
+  assert.equal(summary.tokens,1000);
+  assert.equal(summary.seconds,10);
+  assert.equal(summary.avgTokPerSec,100);
+  assert.equal(summary.excludedReasons.live,1);
+});
+
+test('canceled, errored and interrupted steps are never shown as live',()=>{
+  for(const status of ['CORTEX_STEP_STATUS_CANCELED','CORTEX_STEP_STATUS_ERROR','CORTEX_STEP_STATUS_INTERRUPTED']){
+    const metric=speedMetric(liveStep({status,bytes:400}));
+    assert.equal(metric.value,null);
+    assert.notEqual(metric.reason,'live');
+  }
+});
+
+test('a live step without any output evidence stays unavailable',()=>{
+  const metric=speedMetric(liveStep({bytes:0}));
+  assert.equal(metric.value,null);
+  assert.equal(metric.reason,'incomplete_or_invalid_timing');
+});
+
+test('native output tokens are used for the live rate when the model reports them',()=>{
+  const metric=speedMetric(liveStep({elapsedSec:5,bytes:0,output:600}));
+  assert.equal(metric.reason,'live');
+  assert.equal(metric.tokens,600);
+  assert.equal(metric.isEstimated,false);
+  assert.ok(Math.abs(metric.value-120)<1,`live rate was ${metric.value}`);
+});
+
+test('a stale unfinished step stops being presented as live',()=>{
+  const metric=speedMetric(liveStep({elapsedSec:LIVE_SPEED_MAX_ELAPSED_SECONDS+60,bytes:400}));
+  assert.equal(metric.value,null);
+  assert.equal(metric.reason,'incomplete_or_invalid_timing');
+});
+
+test('a streaming planner step without a usage block is surfaced with a live rate',()=>{
+  const createdAt=new Date(Date.now()-8000).toISOString();
+  const s={status:'CORTEX_STEP_STATUS_GENERATING',type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    metadata:{createdAt,viewableAt:createdAt},
+    plannerResponse:{response:'y'.repeat(600),thinkingDuration:'1s',toolCalls:[]}};
+  const steps=extractModelSteps([s],[{stepIndices:[0],chatModel:{}}]);
+  assert.equal(steps.length,1);
+  const st=steps[0];
+  assert.equal(st.isComplete,false);
+  assert.equal(st.estimatedOutputTokens,300);
+  const metric=speedMetric(st);
+  assert.equal(metric.reason,'live');
+  assert.equal(metric.eligible,false);
+  assert.ok(Math.abs(metric.value-300/8)<1.5,`live rate was ${metric.value}`);
+});
+
+test('a streaming step with no measurable output is still not emitted',()=>{
+  const createdAt=new Date(Date.now()-8000).toISOString();
+  const s={status:'CORTEX_STEP_STATUS_GENERATING',type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    metadata:{createdAt,viewableAt:createdAt},plannerResponse:{toolCalls:[]}};
+  assert.equal(extractModelSteps([s],[{stepIndices:[0],chatModel:{}}]).length,0);
+});
+
+test('completed steps keep their original measured speed',()=>{
+  const metric=speedMetric(parse());
+  assert.equal(metric.value,1100/12);
+  assert.equal(metric.eligible,true);
+  assert.notEqual(metric.reason,'live');
 });

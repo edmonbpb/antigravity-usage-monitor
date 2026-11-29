@@ -17,6 +17,14 @@ export const MODEL_IDENTITY_VERSION = 1;
 /** 纳入有效测速的最小请求总耗时阈值（0.5 秒），过滤极短请求因时钟抖动导致的速率失真 */
 export const MIN_SPEED_DURATION_SECONDS = 0.5;
 
+/**
+ * 实时生成中步骤的最大观察窗口（600 秒）。
+ *
+ * 超过该窗口仍处于「未完成」状态的步骤不再按「实时吞吐」展示，
+ * 避免会话异常终止后残留的半成品步骤长期显示一个持续衰减的假速率。
+ */
+export const LIVE_SPEED_MAX_ELAPSED_SECONDS = 600;
+
 /** 纳入平均吞吐率（Mean TPS）统计的最小输出 Token 数阈值（50 Tokens），避免短回复被首字延迟主导 */
 export const MIN_MEAN_OUTPUT_TOKENS = 50;
 
@@ -1353,8 +1361,22 @@ export function extractModelSteps(rawSteps = [], generatorMetadata = []) {
     }
 
     const m = s?.metadata || {};
-    const u = m?.modelUsage || m?.retryInfos?.[0]?.usage;
+    let u = m?.modelUsage || m?.retryInfos?.[0]?.usage;
     const isImageGen = !u && isGenerateImageStep(s);
+    // 实时生成中的步骤尚未上报 `usage` 块（该块在生成结束后才写入）。
+    // 若直接丢弃，面板只能看到「已完成」的步骤，输出速度永远滞后一个步骤。
+    // 因此对「正在生成、且载荷中已有可度量输出字节」的规划步骤补一个空 usage 对象，
+    // 使其走既有的「usage 整块为零 → 按字节估算输出量」路径，从而能算出实时吞吐；
+    // 该步骤 isComplete 恒为 false，实时速率 eligible 恒为 false，绝不污染平均值。
+    const isInFlightPlanner =
+      !u &&
+      !isImageGen &&
+      isPlannerStep(s) &&
+      !isRawStepComplete(s) &&
+      measureStepOutputBytes(s) > 0;
+    if (isInFlightPlanner) {
+      u = {};
+    }
     if (!u && !isImageGen) {
       return;
     }
@@ -1999,6 +2021,35 @@ export function speedMetric(step) {
   if (step.measurementVersion !== MEASUREMENT_VERSION) {
     return missing('legacy_cache');
   }
+
+  const outputTokens = step.outputTokens || step.estimatedOutputTokens || 0;
+  // 实时生成中的步骤：用「已生成 Token / 已流逝秒数」给出瞬时吞吐，
+  // 仅用于展示，绝不进入平均值统计（eligible 恒为 false）。
+  const isLiveGenerating =
+    !step.isComplete &&
+    !step.isCompactionStep &&
+    !step.isImageGenStep &&
+    Number.isFinite(Number(step.createdAtMs)) &&
+    Number(step.createdAtMs) > 0 &&
+    outputTokens > 0 &&
+    (step.speedReason == null || step.speedReason === 'incomplete_or_invalid_timing');
+  if (isLiveGenerating) {
+    const elapsedSec = (Date.now() - Number(step.createdAtMs)) / 1000;
+    if (
+      elapsedSec >= MIN_SPEED_DURATION_SECONDS &&
+      elapsedSec <= LIVE_SPEED_MAX_ELAPSED_SECONDS
+    ) {
+      return {
+        value: outputTokens / elapsedSec,
+        tokens: outputTokens,
+        seconds: elapsedSec,
+        eligible: false,
+        isEstimated: step.outputTokensSource === 'estimated',
+        reason: 'live',
+      };
+    }
+  }
+
   if (
     !step.isComplete ||
     !Number.isFinite(step.totalTokPerSec) ||
@@ -2012,7 +2063,7 @@ export function speedMetric(step) {
 
   return {
     value: step.totalTokPerSec,
-    tokens: step.outputTokens || step.estimatedOutputTokens || 0,
+    tokens: outputTokens,
     seconds: step.totalDurationSec,
     eligible:
       step.speedSampleEligible === true &&

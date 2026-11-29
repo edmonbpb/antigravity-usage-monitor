@@ -36,9 +36,32 @@ let workerSwapPromise = null;
 let rpcSeq = 0;
 const pendingWorkerRpcs = new Map();
 
+function createBackendWorker(workerUrl, options) {
+  const sdkLoaderPath = /(?:^|[\\/])sidecar_sdk[\\/]register_loader\.js(?:[?#].*)?$/i;
+  const execArgv = process.execArgv.filter((arg, i, args) => {
+    if (arg.startsWith('--import=')) return !sdkLoaderPath.test(arg.slice('--import='.length));
+    if (arg === '--import') return !sdkLoaderPath.test(args[i + 1]);
+    return args[i - 1] !== '--import' || !sdkLoaderPath.test(arg);
+  });
+  // SDK 只在 HTTP 主线程使用，Worker 无需再启动 SDK 的 ESM 加载线程。
+  if (execArgv.length !== process.execArgv.length) {
+    try {
+      return new Worker(workerUrl, { ...options, execArgv });
+    } catch (error) {
+      // 有些宿主进程参数只能继承，不能通过 Worker 的 execArgv 显式传入。
+      if (error?.code !== 'ERR_WORKER_INVALID_EXEC_ARGV') throw error;
+    }
+  }
+  return new Worker(workerUrl, options);
+}
+
 function createBackendWorkerInstance() {
   const workerUrl = new URL('./backend/sidecar-worker.mjs', import.meta.url);
-  const worker = new Worker(workerUrl);
+  // 限制 Electron 宿主中新一轮遥测的临时对象空间，保留历史账本所用的老生代容量。
+  const workerOptions = process.versions.electron
+    ? { resourceLimits: { maxYoungGenerationSizeMb: 20 } }
+    : undefined;
+  const worker = createBackendWorker(workerUrl, workerOptions);
 
   worker.on('message', (msg) => {
     if (!msg || typeof msg !== 'object') return;

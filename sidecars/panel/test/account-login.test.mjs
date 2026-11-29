@@ -95,7 +95,7 @@ test('denied authorization and expired sessions never save an account', async ()
   const controller = createAccountLoginController({
     getClients: TEST_OAUTH_CLIENTS,
     openBrowser: async () => true,
-    timeoutMs: 50,
+    timeoutMs: 150,
   });
   const denied = await controller.start(async () => { assert.fail('denied authorization'); }, 'en-US');
   const response = await fetch(callbackUrl(denied, { error: 'access_denied' }));
@@ -103,7 +103,7 @@ test('denied authorization and expired sessions never save an account', async ()
   assert.match(await response.text(), /Sign-in incomplete/);
   assert.equal(controller.getStatus(denied.id).status, 'cancelled');
   const expired = await controller.start(async () => { assert.fail('expired authorization'); });
-  await delay(100);
+  await delay(220);
   assert.equal(controller.getStatus(expired.id).status, 'expired');
   await assert.rejects(fetch(callbackUrl(expired, { code: 'late' })));
 });

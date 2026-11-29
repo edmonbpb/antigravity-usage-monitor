@@ -178,15 +178,16 @@ export function isSqliteDbReadyForRead(
  * 实际打开前由 `withReadOnlySqliteDb` 经 `isSqliteDbReadyForRead` 拦截未完成 `schema init` 的空文件。
  *
  * @param {string} dbPath
+ * @param {{ skipWalCheck?: boolean, statSyncFn?: typeof statSync }} [options]
  * @returns {{ exists: boolean, mtimeMs: number, sig: string }}
  */
-export function computeSqliteWalSig(dbPath, { skipWalCheck = false } = {}) {
+export function computeSqliteWalSig(dbPath, { skipWalCheck = false, statSyncFn = statSync } = {}) {
   if (!dbPath || typeof dbPath !== 'string') {
     return { exists: false, mtimeMs: 0, sig: '' };
   }
   let dbStat = null;
   try {
-    dbStat = statSync(dbPath, { throwIfNoEntry: false });
+    dbStat = statSyncFn(dbPath, { throwIfNoEntry: false });
   } catch {
     return { exists: false, mtimeMs: 0, sig: '' };
   }
@@ -195,7 +196,7 @@ export function computeSqliteWalSig(dbPath, { skipWalCheck = false } = {}) {
   let walStat = null;
   if (!skipWalCheck) {
     try {
-      walStat = statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+      walStat = statSyncFn(`${dbPath}-wal`, { throwIfNoEntry: false });
     } catch {
       walStat = null;
     }

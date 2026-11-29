@@ -593,6 +593,10 @@ test('Backend Swarm integration: members.json discovery, chronological worker or
     trajectories,
     summaries,
     swarmMembers,
+    diskDirs: {
+      '/test-home/.gemini/antigravity/brain': [rootCid, untitledRootCid],
+      '/test-home/.gemini/antigravity-ide/brain': [],
+    },
   });
 
   // 1. All workers parked or killed -> zero running sessions, full token & cost preservation

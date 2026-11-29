@@ -542,11 +542,10 @@ function getStepsTimeBounds(steps) {
 function collectUsageEntriesToAggregate(familySet, endpoint = null) {
   const isRemote = Boolean(endpoint && endpoint.isRemote);
   const cacheStore = getEndpointCacheStore(endpoint);
-  const externalConvos = isRemote ? new Map() : loadExternalDeepStatsCache();
 
   // 构建大小写归一化的内存缓存与跨端深层缓存索引，彻底杜绝 `${appSource}:${cascadeId}` 键不匹配导致的双倍重复计费
   const allLiveByLower = new Map();
-  for (const [rawId, entry] of cacheStore.listCachedTrajectoryEntries()) {
+  for (const [rawId, entry] of cacheStore.listCachedTrajectoryEntries({ shared: true })) {
     const cidLower = String(rawId || '').toLowerCase();
     if (!cidLower || !entry || typeof entry !== 'object') continue;
     const prev = allLiveByLower.get(cidLower);
@@ -554,6 +553,10 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
       allLiveByLower.set(cidLower, entry);
     }
   }
+
+  const externalConvos = isRemote
+    ? new Map()
+    : loadExternalDeepStatsCache({ coveredByLive: allLiveByLower });
 
   const externalByCid = new Map();
   for (const ext of externalConvos.values()) {
@@ -589,6 +592,7 @@ function collectUsageEntriesToAggregate(familySet, endpoint = null) {
       accountName: entry?.accountName || extMatch?.accountName || '',
       workspaceUri: entryWorkspaceUri,
       steps: entry?.steps || [],
+      accountingRev: Number(entry?._accountingRev || 0),
       isCurrentConv: familySet.has(cidLower),
     });
   }
@@ -637,13 +641,13 @@ export function normalizeWorkspaceBucket(rawUri) {
 function accumulateStepIntoWorkspaceMap(
   perWorkspaceMap,
   entry,
+  norm,
   stepUsage,
   tMs,
   st = null,
   mInfo = null,
   stepCost = null
 ) {
-  const norm = normalizeWorkspaceBucket(entry?.workspaceUri);
   const key = norm ? norm.workspaceKey : UNBOUND_WORKSPACE_KEY;
   let acc = perWorkspaceMap.get(key);
   if (!acc) {
@@ -1250,10 +1254,32 @@ function planUsageTrend(window, nowMs, earliest, latest) {
   };
 }
 
+function snapshotUsageEntries(entries) {
+  return entries.map(({ steps, accountingRev, cascadeId, appSource, accountName, workspaceUri }) => {
+    const isStepArray = Array.isArray(steps);
+    return {
+      accountingRev,
+      cascadeId,
+      appSource,
+      accountName,
+      workspaceUri,
+      stepsRef: isStepArray ? new WeakRef(steps) : null,
+      stepsLength: isStepArray ? steps.length : null,
+      steps: isStepArray ? null : steps,
+    };
+  });
+}
+
 function sameUsageEntries(previous, current) {
   return previous.length === current.length && current.every((entry, index) => {
     const before = previous[index];
-    return entry.steps === before.steps && entry.cascadeId === before.cascadeId &&
+    const sameSteps =
+      entry.steps === (before.stepsRef ? before.stepsRef.deref() : before.steps) ||
+      (entry.accountingRev > 0 &&
+        entry.accountingRev === before.accountingRev &&
+        Array.isArray(entry.steps) &&
+        entry.steps.length === before.stepsLength);
+    return sameSteps && entry.cascadeId === before.cascadeId &&
       entry.appSource === before.appSource && entry.accountName === before.accountName &&
       entry.workspaceUri === before.workspaceUri;
   });
@@ -1591,8 +1617,10 @@ export function aggregateMultiWindowUsage({
     { key: `${key}:week`, startMs: startWkMs, endMs: nowMs },
   ]).flat();
   const windows = [selectedWindow, ...Object.values(presetWindows), ...quotaWindows];
+  const endpointInstanceId = endpoint?.isRemote ? Number(endpoint.instanceId || 0) : 0;
   const snapshot = lastUsageSnapshotsByEndpoint.get(endpointKey) || null;
   const sameSnapshot = modelInputs && snapshot && timeZone === snapshot.timeZone &&
+    endpointInstanceId === Number(snapshot.endpointInstanceId || 0) &&
     currentYear === snapshot.currentYear &&
     Boolean(isCustomWeeklyMode) === Boolean(snapshot.isCustomWeeklyMode) &&
     normalizedQuotaAccount === snapshot.normalizedQuotaAccount &&
@@ -1685,6 +1713,7 @@ export function aggregateMultiWindowUsage({
     const entryOwner = normalizeOwnerAccount(entry.accountName);
     const srcKey = entry.appSource || 'standalone';
     const srcName = USAGE_SOURCE_LABELS[srcKey] || `Antigravity (${srcKey})`;
+    const workspace = normalizeWorkspaceBucket(entry.workspaceUri);
 
     const entrySteps = entry.steps || [];
     for (let sIdx = 0; sIdx < entrySteps.length; sIdx++) {
@@ -1920,6 +1949,7 @@ export function aggregateMultiWindowUsage({
         accumulateStepIntoWorkspaceMap(
           perWorkspaceStats,
           entry,
+          workspace,
           stepUsage,
           tMs,
           st,
@@ -2069,12 +2099,14 @@ export function aggregateMultiWindowUsage({
       resolvedUsageRevision = ++usageSnapshotRevisionSeq;
       activeSnap = {
         revision: resolvedUsageRevision,
+        endpointInstanceId,
         timeZone,
         modelInputs,
         currentYear,
         isCustomWeeklyMode: Boolean(isCustomWeeklyMode),
         normalizedQuotaAccount,
-        entries: allEntriesToAggregate,
+        // 聚合缓存只需判断步骤是否变化，避免把已从轨迹热缓存淘汰的详情留在内存中。
+        entries: snapshotUsageEntries(allEntriesToAggregate),
         dates: null,
         ranges: new Map(),
         selectedRanges: new Map(),
@@ -2215,10 +2247,12 @@ export function aggregateSelectedWindowUsage({
         ]
       : [selectedWindow];
 
+  const endpointInstanceId = endpoint?.isRemote ? Number(endpoint.instanceId || 0) : 0;
   const snapshot = lastUsageSnapshotsByEndpoint.get(endpointKey) || null;
   const sameSnapshot = Boolean(
     modelInputs &&
       snapshot &&
+      endpointInstanceId === Number(snapshot.endpointInstanceId || 0) &&
       timeZone === snapshot.timeZone &&
       currentYear === snapshot.currentYear &&
       Boolean(isCustomWeeklyMode) === Boolean(snapshot.isCustomWeeklyMode) &&
@@ -2371,6 +2405,7 @@ export function aggregateSelectedWindowUsage({
     const entryOwner = normalizeOwnerAccount(entry.accountName);
     const srcKey = entry.appSource || 'standalone';
     const srcName = USAGE_SOURCE_LABELS[srcKey] || `Antigravity (${srcKey})`;
+    const workspace = normalizeWorkspaceBucket(entry.workspaceUri);
 
     for (let sIdx = 0; sIdx < steps.length; sIdx++) {
       const st = steps[sIdx];
@@ -2528,6 +2563,7 @@ export function aggregateSelectedWindowUsage({
       accumulateStepIntoWorkspaceMap(
         perWorkspaceStats,
         entry,
+        workspace,
         stepUsage,
         tMs,
         st,

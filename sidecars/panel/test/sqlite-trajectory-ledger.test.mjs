@@ -10,8 +10,43 @@ import {
   DEFAULT_HOT_SESSION_LRU_LIMIT,
   createTrajectoryCacheStore,
 } from '../backend/trajectory-cache-store.mjs';
+import { createTrajectorySqliteLedger, splitStepForStorage } from '../backend/trajectory-sqlite-ledger.mjs';
 
 const execFileAsync = promisify(execFile);
+
+test('shared ledger entry lists follow local replacements and peer writes', (t) => {
+  if (!process.getBuiltinModule?.('node:sqlite')?.DatabaseSync) {
+    t.skip('node:sqlite unavailable');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'agy-shared-ledger-entries-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const options = { sqliteFilePath: join(dir, 'trajectory_store.sqlite'), enableSqlite: true };
+  const cid = '11111111-1111-4111-8111-111111111111';
+  const store = createTrajectoryCacheStore(options);
+  const shared = { shared: true };
+  const initial = store.listCachedTrajectoryEntries(shared);
+  assert.equal(store.listCachedTrajectoryEntries(shared), initial);
+
+  store.setCachedTrajectory(cid, { title: 'Initial title', steps: [] });
+  assert.equal(store.flushTrajectoryCacheNow(), true);
+  const written = store.listCachedTrajectoryEntries(shared);
+  assert.notEqual(written, initial);
+  assert.equal(written[0][1].title, 'Initial title');
+  store.listCachedTrajectoryEntries().pop();
+  assert.equal(store.listCachedTrajectoryEntries(shared), written);
+
+  const peer = createTrajectoryCacheStore(options);
+  peer.setCachedTrajectory(cid, { title: 'Peer title', steps: [] });
+  assert.equal(peer.flushTrajectoryCacheNow(), true);
+  assert.equal(store.syncExternalChangesNow(), true);
+  const refreshed = store.listCachedTrajectoryEntries(shared);
+  assert.notEqual(refreshed, written);
+  assert.equal(refreshed[0][1].title, 'Peer title');
+
+  store.removeCachedTrajectory(cid);
+  assert.deepEqual(store.listCachedTrajectoryEntries(shared), []);
+});
 
 function loadJsonHelper(filePath, fallback = null) {
   try {
@@ -122,6 +157,100 @@ function encodeStepMeta({ createdSec, finishedSec, stepIndex, originCid, inputTo
     encodeFieldBytes(20, Buffer.concat([encodeFieldVarint(2, stepIndex), encodeFieldBytes(4, originCid)])),
   ]);
 }
+
+test('SQLite startup hydration preserves step ordering and conversation boundaries across pages', (t) => {
+  const sqliteMod = process.getBuiltinModule?.('node:sqlite');
+  if (!sqliteMod?.DatabaseSync) {
+    t.skip('node:sqlite DatabaseSync unavailable');
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-ledger-pages-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const sqliteFilePath = join(tmp, 'trajectory_store.sqlite');
+  createTrajectorySqliteLedger({ sqliteFilePath }).openAndHydrateInitial();
+
+  const expected = { a: [1, 3], b: Array.from({ length: 4097 }, (_, i) => i * 2), c: [0] };
+  const db = new sqliteMod.DatabaseSync(sqliteFilePath);
+  try {
+    db.exec('BEGIN');
+    const insertConversation = db.prepare(
+      "INSERT INTO conversations (cascade_id, lower_id, step_count, meta_json) VALUES (?, ?, ?, '{}')"
+    );
+    const insertStep = db.prepare('INSERT INTO steps (cascade_id, pos, accounting_json) VALUES (?, ?, ?)');
+    for (const [cid, positions] of Object.entries(expected).reverse()) {
+      insertConversation.run(cid, cid, positions.length);
+      for (let i = positions.length - 1; i >= 0; i -= 1) {
+        const stepIndex = positions[i];
+        const { accountingTuple } = splitStepForStorage({ stepIndex });
+        insertStep.run(cid, stepIndex, JSON.stringify(accountingTuple));
+      }
+    }
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+
+  const { cacheObj } = createTrajectorySqliteLedger({ sqliteFilePath }).openAndHydrateInitial();
+  for (const [cid, positions] of Object.entries(expected)) {
+    assert.deepEqual(cacheObj[cid].steps.map((step) => step.stepIndex), positions);
+  }
+});
+
+test('failed RPC refresh keeps historical ledger details cold and available on demand', async (t) => {
+  if (!process.getBuiltinModule?.('node:sqlite')?.DatabaseSync) {
+    t.skip('node:sqlite DatabaseSync unavailable');
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-cold-refresh-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const historyCid = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const activeCid = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const ledger = createTrajectorySqliteLedger({ sqliteFilePath: join(tmp, 'trajectory_store.sqlite') });
+  ledger.openAndHydrateInitial();
+  ledger.flushDeltaBatch({
+    upserts: [historyCid, activeCid].map((cascadeId) => ({
+      cascadeId,
+      entry: { title: 'Saved session', subagentRefs: [], steps: [makeRichStep(1)] },
+    })),
+  });
+
+  const scannerUrl = new URL('../backend/local-scanner.mjs', import.meta.url).href;
+  const registryUrl = new URL('../backend/endpoint-registry.mjs', import.meta.url).href;
+  const script = `
+    import assert from 'node:assert/strict';
+    import { enumerateAndSyncConversations } from ${JSON.stringify(scannerUrl)};
+    import { getEndpointCacheStore } from ${JSON.stringify(registryUrl)};
+    const historyCid = ${JSON.stringify(historyCid)};
+    const activeCid = ${JSON.stringify(activeCid)};
+    const store = getEndpointCacheStore();
+    const attempted = new Set();
+    globalThis.fetch = async (_url, options) => {
+      attempted.add(JSON.parse(options.body).cascadeId);
+      throw new Error('isolated RPC failure');
+    };
+    assert.equal(store.isConversationCold(historyCid), true);
+    await enumerateAndSyncConversations({
+      summariesObj: Object.fromEntries([historyCid, activeCid].map((id) => [
+        id, { summary: 'Saved session', status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 1 },
+      ])),
+      requestedConvId: activeCid,
+      forceRefresh: true,
+    });
+    assert.ok(attempted.has(historyCid));
+    assert.equal(store.isConversationCold(historyCid), true);
+    assert.equal(store.getHydratedTrajectory(historyCid).steps[0].turnPrompt, 'Prompt for step 1');
+  `;
+  await execFileAsync(process.execPath, ['--input-type=module', '-e', script], {
+    env: {
+      ...process.env,
+      USAGE_MONITOR_DATA_DIR: tmp,
+      ANTIGRAVITY_GEMINI_DIR: tmp,
+      ANTIGRAVITY_APP_DATA_DIR: '',
+      USAGE_MONITOR_APP_DATA_DIR: '',
+      ANTIGRAVITY_LS_ADDRESS: 'test.invalid',
+    },
+  });
+});
 
 test('SQLite ledger automatically migrates legacy trajectory_usage_cache.json to .sqlite, archives .bak, and preserves lossless details & anomalies', (t) => {
   const sqliteMod =
@@ -1490,4 +1619,199 @@ test('Progressive sync & rebuild hardening: silent modified-session drain, mid-r
     2,
     'conversationViewCache cleared on rebuild completion so stale 0-subagent slice is never rendered'
   );
+});
+
+test('SQLite ledger compacts step signatures to 64-bit hashes, releases signatures on cold LRU eviction, and detects single-step edits', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ag-um-sqlite-sig-opt-'));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const dbPath = join(dir, 'trajectory_store.sqlite');
+  const store = createTrajectoryCacheStore({
+    sqliteFilePath: dbPath,
+    enableSqlite: true,
+    hotSessionLimit: 2,
+  });
+
+  const ids = [
+    'aaaa1111-1111-4111-8111-111111111111',
+    'bbbb2222-2222-4222-8222-222222222222',
+    'cccc3333-3333-4333-8333-333333333333',
+  ];
+  for (const id of ids) {
+    store.setCachedTrajectory(id, {
+      signature: 'v4:init',
+      title: `Session ${id.slice(0, 4)}`,
+      steps: [
+        makeRichStep(1, { turnPrompt: `Prompt A for ${id}` }),
+        makeRichStep(2, { turnPrompt: `Prompt B for ${id}`, inputTokens: 1200 }),
+      ],
+    });
+  }
+  assert.equal(store.flushTrajectoryCacheNow(), true);
+  // With hotSessionLimit = 2, the oldest session is dehydrated to cold immediately after flush
+  assert.equal(store.getHotSessionCount(), 2);
+  assert.equal(store.isConversationCold(ids[0]), true);
+
+  // Re-hydrate the evicted session, mutate a detail field on step 2, and flush again
+  const hydrated = store.getHydratedTrajectory(ids[0]);
+  assert.equal(store.isConversationCold(ids[0]), false);
+  assert.equal(hydrated.steps[0].turnPrompt, `Prompt A for ${ids[0]}`);
+  const updatedSteps = hydrated.steps.map((s, i) =>
+    i === 1 ? { ...s, turnPrompt: 'Updated detail prompt after cold reload', inputTokens: 1550 } : s
+  );
+  store.setCachedTrajectory(ids[0], { ...hydrated, signature: 'v4:mut', steps: updatedSteps });
+  assert.equal(store.flushTrajectoryCacheNow(), true);
+
+  // Fresh reader from disk sees exact updated step 2 and intact step 1 via .iterate() cold hydrate + detail load
+  const reader = createTrajectoryCacheStore({
+    sqliteFilePath: dbPath,
+    enableSqlite: true,
+    hotSessionLimit: 4,
+  });
+  const reloaded = reader.getHydratedTrajectory(ids[0]);
+  assert.equal(reloaded.steps.length, 2);
+  assert.equal(reloaded.steps[0].turnPrompt, `Prompt A for ${ids[0]}`);
+  assert.equal(reloaded.steps[1].turnPrompt, 'Updated detail prompt after cold reload');
+  assert.equal(reloaded.steps[1].inputTokens, 1550);
+});
+
+test('loadExternalDeepStatsCache prunes ledger-covered entries, persists zero-unique skip memo, and restores data on cache loss or rebuild', async (t) => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'ag-um-deep-stats-skip-'));
+  t.after(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  const geminiDir = join(rootDir, '.gemini');
+  const brainDir = join(geminiDir, 'antigravity-ide', 'brain');
+  const dataDir = join(rootDir, 'data');
+  mkdirSync(brainDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+
+  const cid1 = '11111111-1111-4111-8111-111111111111';
+  const cid2 = '22222222-2222-4222-8222-222222222222';
+  const deepPath = join(brainDir, '.deep_stats_cache.json');
+  const deepPayload = {
+    accountName: 'user@example.com',
+    titleMap: {
+      [`ide:${cid1}`]: 'Covered Session 1',
+      [`ide:${cid2}`]: 'Covered Session 2',
+    },
+    perConvo: {
+      [`ide:${cid1}`]: {
+        appSource: 'ide',
+        entries: [
+          { ts: '2026-11-20T10:00:00Z', model: 'gemini-2.5-pro', inp: 1000, cache: 0, out: 200, reasoning: 0 },
+          { ts: '2026-11-20T10:01:00Z', model: 'gemini-2.5-pro', inp: 1500, cache: 0, out: 300, reasoning: 0 },
+        ],
+      },
+      [`ide:${cid2}`]: {
+        appSource: 'ide',
+        entries: [
+          { ts: '2026-11-20T11:00:00Z', model: 'gemini-2.5-pro', inp: 800, cache: 0, out: 100, reasoning: 0 },
+        ],
+      },
+    },
+  };
+  writeFileSync(deepPath, JSON.stringify(deepPayload), 'utf8');
+
+  const scannerUrl = new URL('../backend/local-scanner.mjs', import.meta.url).href;
+  const configUrl = new URL('../backend/config.mjs', import.meta.url).href;
+  const runChild = async (scriptBody) => {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      ['--input-type=module', '-e', scriptBody],
+      {
+        env: {
+          ...process.env,
+          ANTIGRAVITY_GEMINI_DIR: geminiDir,
+          ANTIGRAVITY_EXECUTABLE_DATA_DIR: dataDir,
+          ANTIGRAVITY_LS_ADDRESS: 'test.invalid',
+        },
+      }
+    );
+    return JSON.parse(stdout.trim().split('\n').pop());
+  };
+
+  // Pass 1: 100% covered -> pruned to empty Map + skip memo persisted; missing accountName -> lightweight metadata stub only (0 steps)
+  const p1 = await runChild(`
+    import { existsSync } from 'node:fs';
+    import { loadExternalDeepStatsCache } from ${JSON.stringify(scannerUrl)};
+    import { DEEP_STATS_COVERAGE_MEMO_FILE, clearRuntimeCaches } from ${JSON.stringify(configUrl)};
+    const cid1 = ${JSON.stringify(cid1)};
+    const cid2 = ${JSON.stringify(cid2)};
+    const partialLive = new Map([
+      [cid1, { title: 'Covered Session 1', accountName: '', steps: [{}, {}] }],
+      [cid2, { title: 'Covered Session 2', accountName: 'user@example.com', steps: [{}] }],
+    ]);
+    const partialExt = loadExternalDeepStatsCache({ coveredByLive: partialLive });
+    const partialSize = partialExt.size;
+    const stub = partialExt.get('ide:' + cid1);
+    const stubStepsLen = stub ? stub.steps.length : -1;
+    const stubAcc = stub ? stub.accountName : '';
+
+    clearRuntimeCaches();
+    const fullLive = new Map([
+      [cid1, { title: 'Covered Session 1', accountName: 'user@example.com', steps: [{}, {}] }],
+      [cid2, { title: 'Covered Session 2', accountName: 'user@example.com', steps: [{}] }],
+    ]);
+    const fullExt = loadExternalDeepStatsCache({ coveredByLive: fullLive });
+    const fullSize = fullExt.size;
+    const memoWritten = existsSync(DEEP_STATS_COVERAGE_MEMO_FILE);
+
+    // Uncovered entry (cid2 missing from live) MUST bypass pruned memo and recover cid2 steps
+    const missingLive = new Map([
+      [cid1, { title: 'Covered Session 1', accountName: 'user@example.com', steps: [{}, {}] }],
+    ]);
+    const recoveredExt = loadExternalDeepStatsCache({ coveredByLive: missingLive });
+    console.log(JSON.stringify({
+      partialSize,
+      stubStepsLen,
+      stubAcc,
+      fullSize,
+      memoWritten,
+      recoveredSize: recoveredExt.size,
+      recoveredCid2Steps: recoveredExt.get('ide:' + cid2)?.steps?.length || 0,
+    }));
+  `);
+  assert.equal(p1.partialSize, 1);
+  assert.equal(p1.stubStepsLen, 0, 'covered session missing only accountName keeps 0-step metadata stub');
+  assert.equal(p1.stubAcc, 'user@example.com');
+  assert.equal(p1.fullSize, 0, '100% covered sessions are pruned completely');
+  assert.equal(p1.memoWritten, true, 'zero-unique skip memo persisted to disk');
+  assert.equal(p1.recoveredSize, 1);
+  assert.equal(p1.recoveredCid2Steps, 1, 'removing a covered session forces immediate recovery from deep stats');
+
+  // Pass 2: fresh process cold boot hits persisted skip memo without parsing .deep_stats_cache.json, and clearRuntimeCaches() removes memo
+  const p2 = await runChild(`
+    import { existsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+    import { loadExternalDeepStatsCache } from ${JSON.stringify(scannerUrl)};
+    import { DEEP_STATS_COVERAGE_MEMO_FILE, clearRuntimeCaches } from ${JSON.stringify(configUrl)};
+    const cid1 = ${JSON.stringify(cid1)};
+    const cid2 = ${JSON.stringify(cid2)};
+    const deepPath = ${JSON.stringify(deepPath)};
+    const origStat = statSync(deepPath);
+    // Replace contents with invalid JSON of identical byte length & mtime: if cold boot tried to JSON.parse it, we'd fail or miss recovery
+    const corruptSameSize = 'X'.repeat(origStat.size);
+    writeFileSync(deepPath, corruptSameSize, 'utf8');
+    utimesSync(deepPath, origStat.atime, origStat.mtime);
+
+    const fullLive = new Map([
+      [cid1, { title: 'Covered Session 1', accountName: 'user@example.com', steps: [{}, {}] }],
+      [cid2, { title: 'Covered Session 2', accountName: 'user@example.com', steps: [{}] }],
+    ]);
+    const skipped = loadExternalDeepStatsCache({ coveredByLive: fullLive });
+    const memoBeforeClear = existsSync(DEEP_STATS_COVERAGE_MEMO_FILE);
+    clearRuntimeCaches();
+    const memoAfterClear = existsSync(DEEP_STATS_COVERAGE_MEMO_FILE);
+    console.log(JSON.stringify({
+      skippedSize: skipped.size,
+      memoBeforeClear,
+      memoAfterClear,
+    }));
+  `);
+  assert.equal(p2.skippedSize, 0);
+  assert.equal(p2.memoBeforeClear, true);
+  assert.equal(p2.memoAfterClear, false, 'clearRuntimeCaches deletes persisted coverage skip memo');
 });

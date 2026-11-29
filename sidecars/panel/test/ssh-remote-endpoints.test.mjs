@@ -1240,6 +1240,7 @@ test('SSH remote endpoints isolate v1.5.2 fast paths (scope=consumption, consump
 
   const h = backendHarness({
     userStatus: { email: 'shared@example.com', name: 'Shared User' },
+    diskDirs: { '/test-home/.gemini/antigravity/brain': [sharedCid] },
     summaries: {
       [sharedCid]: {
         summary: 'Local Session With Same ID',
@@ -2154,6 +2155,7 @@ test('Local Swarm ground truth (members.json killed=false & live transcript.json
   const h = backendHarness({
     clock: () => baseMs + 120_000,
     userStatus: { email: 'local-swarm@example.com' },
+    diskDirs: { '/test-home/.gemini/antigravity/brain': [rootCid] },
     swarmMembers: {
       [rootCid]: {
         title: 'Local Manifest Title',

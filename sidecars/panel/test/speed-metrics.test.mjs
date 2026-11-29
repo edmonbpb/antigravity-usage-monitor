@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {extractContextBreakdown, extractLiveActivity, extractModelSteps, LIVE_SPEED_MAX_ELAPSED_SECONDS, normalizeCachedStep, speedMetric, summarizeSpeed, summarizeTtft} from '../trajectory-metrics.mjs';
+import {
+  extractActiveBackgroundTasks,
+  extractContextBreakdown,
+  extractLiveActivity,
+  extractModelSteps,
+  isDaemonBackgroundTaskStep,
+  LIVE_SPEED_MAX_ELAPSED_SECONDS,
+  normalizeCachedStep,
+  speedMetric,
+  summarizeSpeed,
+  summarizeTtft,
+} from '../trajectory-metrics.mjs';
 
 function sample({total=12,ttft='2s',stream='10s',output=1100,thinking=100,response=1000,
   thinkingDuration='4s',tools=false,text=true,status='CORTEX_STEP_STATUS_DONE'}={}) {
@@ -407,21 +418,16 @@ test('extractContextBreakdown parses split top-level SKILLS, RULES, SUBAGENTS, a
   assert.equal(breakdown.totalTokens, 148852);
 });
 
-// ---------------------------------------------------------------------------
-// 实时生成中的输出速度（live）
-// ---------------------------------------------------------------------------
-
-// 构造一个「正在生成中」的步骤：没有 finishedGeneratingAt / completedAt，
-// 因此 isComplete=false、speedReason='incomplete_or_invalid_timing'。
-function liveStep({elapsedSec=10,bytes=400,status='CORTEX_STEP_STATUS_GENERATING',output=null}={}){
+function liveStep({status='CORTEX_STEP_STATUS_GENERATING',elapsedSec=10,bytes=400,output=0}={}) {
   const createdAt=new Date(Date.now()-elapsedSec*1000).toISOString();
-  const s={status,type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',metadata:{createdAt,viewableAt:createdAt,
-    modelUsage:{inputTokens:'0',cacheReadTokens:'0',outputTokens:output===null?'0':String(output)}},
-    plannerResponse:{response:bytes>0?'x'.repeat(bytes):'',thinkingDuration:'1s',toolCalls:[]}};
-  const gm={stepIndices:[0],chatModel:{}};
-  return extractModelSteps([s],[gm])[0];
+  const response='x'.repeat(bytes);
+  const s={status,type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    metadata:{createdAt,viewableAt:createdAt,modelUsage:{outputTokens:String(output)}},
+    plannerResponse:{response,thinkingDuration:'0s',toolCalls:[]}};
+  return extractModelSteps([s],[{stepIndices:[0],chatModel:{}}])[0];
 }
 
+// 实时生成中的输出速度（live）
 test('a step that is still generating reports a live output rate instead of no speed at all',()=>{
   const step=liveStep({elapsedSec:10,bytes:400});
   assert.equal(step.isComplete,false);
@@ -502,4 +508,279 @@ test('completed steps keep their original measured speed',()=>{
   assert.equal(metric.value,1100/12);
   assert.equal(metric.eligible,true);
   assert.notEqual(metric.reason,'live');
+});
+
+test('extractLiveActivity supports update_steps checklist (RPC, transcript, partial JSON, turn isolation) and update_focus', () => {
+  // 1. Streaming partial update_steps JSON extracts actionKey + partial taskSteps
+  const partialStepsStep = {
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_STREAMING',
+    metadata: { createdAt: '2026-01-01T00:00:05Z' },
+    plannerResponse: {
+      toolCalls: [
+        {
+          name: 'update_steps',
+          argumentsJson:
+            '{"steps":[{"title":"Inspect overlay anchors","status":"done"},{"title":"Wire running_only mode","status":"in_progress"},{"title":"Run test',
+        },
+      ],
+    },
+  };
+  const actPartial = extractLiveActivity([partialStepsStep], true);
+  assert.equal(actPartial.phase, 'tool');
+  assert.equal(actPartial.actionKey, 'update_steps');
+  assert.ok(actPartial.taskSteps);
+  assert.equal(actPartial.taskSteps.total, 2);
+  assert.equal(actPartial.taskSteps.done, 1);
+  assert.equal(actPartial.taskSteps.inProgress, 1);
+  assert.equal(actPartial.taskSteps.currentTitle, 'Wire running_only mode');
+  assert.deepEqual(actPartial.taskSteps.items, [
+    { title: 'Inspect overlay anchors', status: 'done' },
+    { title: 'Wire running_only mode', status: 'in_progress' },
+  ]);
+
+  // 2. Full update_steps + update_focus in same turn persists taskSteps across subsequent tool calls
+  const userTurn1 = {
+    type: 'CORTEX_STEP_TYPE_USER_INPUT',
+    userInput: { userResponse: 'Old turn request' },
+  };
+  const oldTurnSteps = {
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: '2026-01-01T00:00:01Z' },
+    plannerResponse: {
+      toolCalls: [
+        {
+          name: 'update_steps',
+          argumentsJson: JSON.stringify({
+            steps: [{ title: 'Stale old turn step', status: 'done' }],
+          }),
+        },
+      ],
+    },
+  };
+  const userTurn2 = {
+    type: 'CORTEX_STEP_TYPE_USER_INPUT',
+    userInput: { userResponse: 'Current turn request' },
+  };
+  const updateFocusStep = {
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_STREAMING',
+    metadata: { createdAt: '2026-01-01T00:00:10Z' },
+    plannerResponse: {
+      toolCalls: [
+        {
+          name: 'update_focus',
+          argumentsJson: JSON.stringify({ focus: 'Refining multi-session popover bounds' }),
+        },
+      ],
+    },
+  };
+  const actFocus = extractLiveActivity([userTurn1, oldTurnSteps, userTurn2, updateFocusStep], true);
+  assert.equal(actFocus.phase, 'tool');
+  assert.equal(actFocus.actionKey, 'update_focus');
+  assert.equal(actFocus.detail, 'Refining multi-session popover bounds');
+  assert.equal(actFocus.taskSteps, undefined, 'Previous turn update_steps must not leak after latest USER_INPUT');
+
+  // 3. transcript.jsonl format with 14 steps caps items at 12 while keeping accurate counts, and carries forward onto edit_file
+  const fourteenSteps = Array.from({ length: 14 }, (_, i) => ({
+    title: `Checklist item ${i + 1}`,
+    status: i < 4 ? 'done' : i === 4 ? 'in_progress' : i === 5 ? 'failed' : i === 6 ? 'skipped' : 'pending',
+  }));
+  const transcriptStepsPlanner = {
+    step_index: 12,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-01-01T00:00:12Z',
+    tool_calls: [
+      {
+        name: 'update_steps',
+        args: { steps: JSON.stringify(fourteenSteps) },
+      },
+    ],
+  };
+  const transcriptStepsResult = {
+    step_index: 13,
+    type: 'GENERIC',
+    status: 'DONE',
+    created_at: '2026-01-01T00:00:13Z',
+  };
+  const followUpEdit = {
+    step_index: 14,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-01-01T00:00:14Z',
+    tool_calls: [
+      {
+        name: 'edit_file',
+        args: { Path: '"f:\\\\repo\\\\LiveActivityWidget.js"' },
+      },
+    ],
+  };
+  const actCarried = extractLiveActivity(
+    [userTurn2, transcriptStepsPlanner, transcriptStepsResult, followUpEdit],
+    true
+  );
+  assert.equal(actCarried.phase, 'tool');
+  assert.equal(actCarried.actionKey, 'edit_file');
+  assert.equal(actCarried.detail, 'LiveActivityWidget.js');
+  assert.ok(actCarried.taskSteps);
+  assert.equal(actCarried.taskSteps.total, 14);
+  assert.equal(actCarried.taskSteps.done, 4);
+  assert.equal(actCarried.taskSteps.inProgress, 1);
+  assert.equal(actCarried.taskSteps.failed, 1);
+  assert.equal(actCarried.taskSteps.skipped, 1);
+  assert.equal(actCarried.taskSteps.currentTitle, 'Checklist item 5');
+  assert.equal(actCarried.taskSteps.items.length, 12);
+});
+
+test('extractLiveActivity preserves background task tracking and update_steps checklist after turn finishes', () => {
+  const userTurn = {
+    idx: 10,
+    type: 'CORTEX_STEP_TYPE_USER_INPUT',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    userInput: { userResponse: 'Rebuild bundle and verify tests' },
+  };
+  const stepsStep = {
+    idx: 11,
+    type: 'CORTEX_STEP_TYPE_GENERIC',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: {
+      createdAt: '2026-11-28T07:50:00Z',
+      toolCall: {
+        name: 'update_steps',
+        argumentsJson: JSON.stringify({
+          steps: [
+            { title: 'Edit panel files', status: 'done' },
+            { title: 'Run regression tests', status: 'in_progress' },
+            { title: 'Sync plugin mirror', status: 'pending' },
+            { title: 'Report results', status: 'pending' },
+          ],
+        }),
+      },
+    },
+  };
+  const bgCmdStep = {
+    idx: 12,
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    metadata: {
+      createdAt: '2026-11-28T07:51:00Z',
+      toolCall: {
+        name: 'run_command',
+        argumentsJson: JSON.stringify({
+          CommandLine: 'node --test',
+          toolSummary: 'Rebuild bundle and run all regression tests',
+        }),
+      },
+    },
+    taskDetails: {
+      id: 'conv-bg/task-12',
+      title: 'Rebuild bundle and run all regression tests',
+      movedToBackgroundAt: '2026-11-28T07:51:05Z',
+    },
+  };
+  const daemonStep = {
+    idx: 13,
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    metadata: {
+      createdAt: '2026-11-28T07:51:02Z',
+      toolCall: {
+        name: 'run_command',
+        argumentsJson: JSON.stringify({
+          CommandLine: 'npm run dev',
+          IsDaemon: true,
+          toolSummary: 'Dev server daemon',
+        }),
+      },
+    },
+    taskDetails: {
+      id: 'conv-bg/task-13',
+      title: 'Dev server daemon',
+      movedToBackgroundAt: '2026-11-28T07:51:03Z',
+    },
+  };
+  const turnEndReply = {
+    idx: 14,
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: {
+      createdAt: '2026-11-28T07:51:10Z',
+      finishedGeneratingAt: '2026-11-28T07:51:12Z',
+    },
+    plannerResponse: {
+      response: '回归套件正在后台跑完剩余用例，稍等片刻拿到全绿结果后再同步。',
+    },
+  };
+
+  assert.equal(isDaemonBackgroundTaskStep(daemonStep), true);
+  assert.equal(isDaemonBackgroundTaskStep(bgCmdStep), false);
+
+  // 1. After turn ends (PLANNER_RESPONSE DONE), active non-daemon background task keeps live tracking + 1/4 taskSteps
+  const activeList = extractActiveBackgroundTasks([userTurn, stepsStep, bgCmdStep, daemonStep, turnEndReply]);
+  assert.equal(activeList.length, 1);
+  assert.equal(activeList[0].id, 'conv-bg/task-12');
+
+  const actBg = extractLiveActivity([userTurn, stepsStep, bgCmdStep, daemonStep, turnEndReply], true);
+  assert.equal(actBg.phase, 'tool');
+  assert.equal(actBg.actionKey, 'background_task');
+  assert.equal(actBg.detail, 'Rebuild bundle and run all regression tests');
+  assert.equal(actBg.startedAtMs, Date.parse('2026-11-28T07:51:00Z'));
+  assert.equal(actBg.signature, 'bg-task:conv-bg/task-12:Rebuild bundle and run all regression tests');
+  assert.ok(actBg.taskSteps);
+  assert.equal(actBg.taskSteps.done, 1);
+  assert.equal(actBg.taskSteps.total, 4);
+  assert.equal(actBg.taskSteps.currentTitle, 'Run regression tests');
+
+  // 2. Standalone active background step (fast-path poll) produces identical signature & detail (zero timer reset)
+  const actFastPath = extractLiveActivity([bgCmdStep], true);
+  assert.equal(actFastPath.actionKey, 'background_task');
+  assert.equal(actFastPath.signature, actBg.signature);
+  assert.equal(actFastPath.startedAtMs, actBg.startedAtMs);
+
+  // 3. Multiple concurrent background tasks + schedule timer actionKey
+  const bgTimerStep = {
+    idx: 15,
+    type: 'CORTEX_STEP_TYPE_GENERIC',
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    metadata: {
+      createdAt: '2026-11-28T07:52:00Z',
+      toolCall: {
+        name: 'schedule',
+        argumentsJson: JSON.stringify({ DurationSeconds: 65, Prompt: 'Check CI' }),
+      },
+    },
+    taskDetails: {
+      id: 'conv-bg/task-15',
+      title: '1m 5s timer',
+      movedToBackgroundAt: '2026-11-28T07:52:01Z',
+    },
+  };
+  const actMulti = extractLiveActivity([userTurn, bgCmdStep, bgTimerStep, turnEndReply], true);
+  assert.equal(actMulti.actionKey, 'schedule');
+  assert.equal(actMulti.stepProgress, '2');
+  assert.equal(actMulti.detail, '1m 5s timer (+1)');
+
+  // 4. Active foreground streaming step still takes priority over background tasks
+  const activeStreaming = {
+    idx: 16,
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_GENERATING',
+    metadata: { createdAt: '2026-11-28T07:52:10Z' },
+    plannerResponse: { response: 'Writing final summary now...' },
+  };
+  const actForeground = extractLiveActivity([userTurn, bgCmdStep, activeStreaming], true);
+  assert.equal(actForeground.phase, 'responding');
+  assert.equal(actForeground.actionKey, 'responding');
+
+  // 5. Append-only transcript.jsonl stale RUNNING lines (without taskDetails) never trigger false background task
+  const staleTranscriptRunning = {
+    step_index: 12,
+    type: 'GENERIC',
+    status: 'RUNNING',
+    created_at: '2026-11-28T07:51:00Z',
+    content: 'Tool is running as a background task',
+  };
+  assert.deepEqual(extractActiveBackgroundTasks([staleTranscriptRunning]), []);
 });

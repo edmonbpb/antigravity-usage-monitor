@@ -3130,6 +3130,7 @@ const I18N_MESSAGES_ZH_CN = Object.freeze({
 'settings.oth.ctxPendingBridge': '{name} · 待重启生效',
 'settings.oth.ctxDefaultReported': '默认 · 最近 {name}',
 'settings.oth.ctxReported': '最近一次请求由宿主报告为 {name}。',
+'settings.oth.ctxDeclaredWindow': '窗口 {window}',
 'settings.oth.ctxMixed': '各推理档设置不同',
 'settings.oth.ctxMixedHint': '该模型的推理档保留了不同的旧设置。选择一个上限即可统一。',
 'settings.oth.ctxBaselineHint': '同一模型的推理档共享上限。插件会在启动后重新应用已保存的设置，用于之后发送的消息。',
@@ -4433,6 +4434,7 @@ const I18N_MESSAGES_ZH_TW = Object.freeze({
 "settings.oth.ctxPendingBridge": "{name} · 待重啟生效",
 "settings.oth.ctxDefaultReported": "預設 · 最近 {name}",
 "settings.oth.ctxReported": "最近一次請求由宿主回報為 {name}。",
+"settings.oth.ctxDeclaredWindow": "視窗 {window}",
 "settings.oth.ctxMixed": "各推理檔位設定不同",
 "settings.oth.ctxMixedHint": "此模型的各推理檔位保留了不同的已儲存上限。選擇一個上限即可套用至所有檔位。",
 "settings.oth.ctxBaselineHint": "同一模型的各推理檔位共用上限。外掛程式會在啟動時重新套用已儲存的設定，並用於後續傳送的訊息。",
@@ -5753,6 +5755,7 @@ const I18N_MESSAGES_EN_US = Object.freeze({
 'settings.oth.ctxPendingBridge': '{name} · Pending Restart',
 'settings.oth.ctxDefaultReported': 'Default · Last seen {name}',
 'settings.oth.ctxReported': 'The host reported {name} on the latest request.',
+'settings.oth.ctxDeclaredWindow': 'Window {window}',
 'settings.oth.ctxMixed': 'Different limits by thinking level',
 'settings.oth.ctxMixedHint': 'Thinking levels for this model have different saved limits. Choose a limit to apply it to all levels.',
 'settings.oth.ctxBaselineHint': 'Thinking levels for the same model share a limit. Saved limits are reapplied at plugin startup and used for future messages.',
@@ -7056,6 +7059,7 @@ const I18N_MESSAGES_JA_JP = Object.freeze({
 "settings.oth.ctxPendingBridge": "{name} · 再起動待ち",
 "settings.oth.ctxDefaultReported": "既定 · 直近 {name}",
 "settings.oth.ctxReported": "直近のリクエストではホストから {name} が報告されました。",
+"settings.oth.ctxDeclaredWindow": "ウィンドウ {window}",
 "settings.oth.ctxMixed": "推論レベルごとに設定が異なります",
 "settings.oth.ctxMixedHint": "このモデルの推論レベルごとに異なる上限が保存されています。上限を選ぶと全レベルに統一されます。",
 "settings.oth.ctxBaselineHint": "同一モデルの推論レベルは上限を共有します。保存した上限はプラグイン起動時に再適用され、今後のメッセージに使用されます。",
@@ -8355,6 +8359,7 @@ const I18N_MESSAGES_KO_KR = Object.freeze({
 "settings.oth.ctxPendingBridge": "{name} · 재시작 후 적용",
 "settings.oth.ctxDefaultReported": "기본값 · 최근 보고 {name}",
 "settings.oth.ctxReported": "최근 요청에서 호스트가 {name}(으)로 보고했습니다.",
+"settings.oth.ctxDeclaredWindow": "윈도우 {window}",
 "settings.oth.ctxMixed": "추론 단계별로 제한이 다름",
 "settings.oth.ctxMixedHint": "이 모델의 추론 단계마다 저장된 제한 값이 다릅니다. 제한을 선택하면 모든 단계에 일괄 적용됩니다.",
 "settings.oth.ctxBaselineHint": "동일 모델의 추론 단계는 같은 제한을 공유합니다. 저장된 제한은 플러그인 시작 시 다시 적용되어 이후 메시지에 사용됩니다.",
@@ -9654,6 +9659,7 @@ const I18N_MESSAGES_DE_DE = Object.freeze({
 "settings.oth.ctxPendingBridge": "{name} · Neustart ausstehend",
 "settings.oth.ctxDefaultReported": "Standard · Zuletzt {name}",
 "settings.oth.ctxReported": "Der Host hat bei der letzten Anfrage {name} gemeldet.",
+"settings.oth.ctxDeclaredWindow": "Fenster {window}",
 "settings.oth.ctxMixed": "Abweichende Limits je Denk-Stufe",
 "settings.oth.ctxMixedHint": "Die Denk-Stufen dieses Modells haben unterschiedliche gespeicherte Limits. Wählen Sie ein Limit, um es für alle Stufen zu übernehmen.",
 "settings.oth.ctxBaselineHint": "Denk-Stufen desselben Modells teilen sich ein Limit. Gespeicherte Limits werden beim Plugin-Start erneut angewendet und für künftige Nachrichten genutzt.",
@@ -10953,6 +10959,7 @@ const I18N_MESSAGES_FR_FR = Object.freeze({
 "settings.oth.ctxPendingBridge": "{name} · Redémarrage requis",
 "settings.oth.ctxDefaultReported": "Par défaut · Dernier vu {name}",
 "settings.oth.ctxReported": "L'hôte a signalé {name} lors de la dernière requête.",
+"settings.oth.ctxDeclaredWindow": "Fenêtre {window}",
 "settings.oth.ctxMixed": "Limites différentes par niveau de réflexion",
 "settings.oth.ctxMixedHint": "Les niveaux de réflexion de ce modèle ont des limites enregistrées différentes. Choisissez une limite à appliquer à tous.",
 "settings.oth.ctxBaselineHint": "Les niveaux de réflexion d'un même modèle partagent une limite. Les limites enregistrées sont réappliquées au démarrage du plugin et utilisées pour les messages suivants.",
@@ -12273,6 +12280,7 @@ const I18N_MESSAGES_VI_VN = Object.freeze({
 'settings.oth.ctxPendingBridge': '{name} · Chờ khởi động lại',
 'settings.oth.ctxDefaultReported': 'Mặc định · Lần cuối thấy {name}',
 'settings.oth.ctxReported': 'Host đã báo cáo {name} ở yêu cầu gần nhất.',
+'settings.oth.ctxDeclaredWindow': 'Cửa sổ {window}',
 'settings.oth.ctxMixed': 'Khác nhau theo mức độ suy luận',
 'settings.oth.ctxMixedHint': 'Các mức suy luận của model này đang lưu giới hạn khác nhau. Chọn một giới hạn để áp dụng chung cho tất cả mức.',
 'settings.oth.ctxBaselineHint': 'Các mức suy luận của cùng một model dùng chung một giới hạn. Giới hạn đã lưu sẽ tự áp dụng lại khi mở plugin.',
@@ -32194,17 +32202,23 @@ setCtxAgentId(item.key);
 }
 }
 const limitTokens = Number(ctx.compactionLimitTokens || ctx.limitTokens || 256000);
+const declaredTokens = Number(ctx.declaredLimitTokens || 0);
+
+const scaleTokens = declaredTokens > limitTokens ? declaredTokens : limitTokens;
 const totalTokens = Number(ctx.totalTokens || 0);
 const usedPct =
-limitTokens > 0 ? Math.min(100,+((totalTokens / limitTokens)* 100).toFixed(1)): 0;
+scaleTokens > 0 ? Math.min(100,+((totalTokens / scaleTokens)* 100).toFixed(1)): 0;
 const ctxToneCls =
 usedPct >= 88 ? 'tone-danger' : usedPct >= 70 ? 'tone-warn' : '';
 patchAttr(ctxSummaryText,'class',ctxToneCls ? `text-mono ${ctxToneCls}` : 'text-mono');
+patchAttr(ctxSummaryText,'title',null);
 patchText(
 ctxSummaryText,
-`${formatTokens(totalTokens)} / ${formatTokens(limitTokens)} (${usedPct}%)`
+`${formatTokens(totalTokens)} / ${formatTokens(scaleTokens)} (${usedPct}%)`
 );
-ctxSegmentBar.setProps({context:{...ctx,limitTokens,usedPct}});
+ctxSegmentBar.setProps({
+context:{...ctx,limitTokens: scaleTokens,compactionLimitTokens: scaleTokens,usedPct},
+});
 if(interactiveInspector){
 const localeChanged = curLocale !== lastLocale;
 lastLocale = curLocale;
@@ -49844,6 +49858,14 @@ reported: formatLimit(String(model.reportedLimitTokens)),
 } else meta = t('settings.oth.ctxConfigured',{name});
 }
 else if(model.reportedLimitTokens)meta = t('settings.oth.ctxDefaultReported',{name: formatLimit(String(model.reportedLimitTokens))});
+
+const windowCap = Number(model.windowTokens || 0);
+const hostCap = Number(model.capacity || 0);
+if(windowCap > hostCap && hostCap > 0){
+meta = `${meta} · ${t('settings.oth.ctxDeclaredWindow',{
+window: formatLimit(String(windowCap)),
+})}`;
+}
 return{value: model.id,label: model.label,meta};
 }),
 ],

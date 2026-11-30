@@ -6,7 +6,12 @@ import net from 'node:net';
 import test from 'node:test';
 import tls from 'node:tls';
 import vm from 'node:vm';
-import { createContextWindowSyncExpression } from '../backend/context-windows.mjs';
+import {
+  createContextWindowSyncExpression,
+  getContextWindowGroups,
+  getContextWindowModels,
+  resolveContextWindowOption,
+} from '../backend/context-windows.mjs';
 import {
   createCloudCodeProxyController,
   detectSystemHttpsProxy,
@@ -1256,4 +1261,40 @@ test('cloudcode-proxy handles socks5:// and authenticated HTTP/HTTPS proxies, en
       new Promise((r) => hungProxyServer.close(() => r())),
     ]);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Declared model window vs host compaction budget
+// ---------------------------------------------------------------------------
+test('declared model window stays separate from the host compaction budget', () => {
+  const modelKey = 'MODEL_PLACEHOLDER_M494';
+  const catalog = {
+    'custom-glm-5-3-flash': { model: modelKey, maxTokens: 320000, maxOutputTokens: 131072 },
+  };
+  const configs = [
+    {
+      label: 'DeepAI GLM 5.3 Flash',
+      modelId: 'custom-glm-5-3-flash',
+      modelOrAlias: { model: modelKey },
+    },
+  ];
+
+  const [model] = getContextWindowModels(configs, catalog);
+  assert.equal(model.capacity, 188928, 'host budget subtracts the output allowance');
+  assert.equal(model.windowTokens, 320000, 'maxTokens is the real model window');
+
+  const [group] = getContextWindowGroups([model]);
+  assert.equal(group.capacity, 188928);
+  assert.equal(group.windowTokens, 320000);
+  assert.deepEqual(group.options.map((option) => option.name), ['128000', '188928']);
+  assert.equal(
+    resolveContextWindowOption(group, '320000'),
+    null,
+    'host rejects limits above its own budget'
+  );
+
+  // custom_models.json 声明的窗口可补上宿主未上报 maxTokens 的情况
+  const declaredOnly = getContextWindowModels(configs, {}, new Map([[modelKey, 320000]]));
+  assert.equal(declaredOnly[0].capacity, 0);
+  assert.equal(declaredOnly[0].windowTokens, 320000);
 });

@@ -1006,6 +1006,7 @@ export const I18N_MESSAGES_ZH_TW = Object.freeze({
   "settings.oth.ctxPendingBridge": "{name} · 待重啟生效",
   "settings.oth.ctxDefaultReported": "預設 · 最近 {name}",
   "settings.oth.ctxReported": "最近一次請求由宿主回報為 {name}。",
+  "settings.oth.ctxDeclaredWindow": "視窗 {window}",
   "settings.oth.ctxMixed": "各推理檔位設定不同",
   "settings.oth.ctxMixedHint": "此模型的各推理檔位保留了不同的已儲存上限。選擇一個上限即可套用至所有檔位。",
   "settings.oth.ctxBaselineHint": "同一模型的各推理檔位共用上限。外掛程式會在啟動時重新套用已儲存的設定，並用於後續傳送的訊息。",

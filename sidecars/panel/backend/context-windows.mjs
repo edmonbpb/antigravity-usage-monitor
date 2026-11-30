@@ -16,14 +16,20 @@ export function isContextWindowOption(value) {
     value.trim() === value && value.toLowerCase() !== 'default' && !/[\x00-\x1f\x7f]/.test(value);
 }
 
-export function getContextWindowModels(clientConfigs, catalog) {
+export function getContextWindowModels(clientConfigs, catalog, declaredWindows = null) {
   const capacities = new Map();
+  const windows = new Map();
   const upstreamIds = new Map();
   const thinkingLevels = new Set();
   for (const [key, info] of Object.entries(catalog || {})) {
     const { model, maxTokens, maxOutputTokens } = info || {};
     if (isContextWindowModelId(model)) upstreamIds.set(model, upstreamIds.has(model) ? '' : key);
     if (Number.isInteger(info?.thinkingLevel) && info.thinkingLevel > 0) thinkingLevels.add(model);
+    // 模型总窗口（宿主 maxTokens）与压缩预算（扣除输出预算后）是两个概念：
+    // 前者是模型真实上下文窗口（用于展示），后者才是宿主校验的压缩阈值。
+    if (Number.isSafeInteger(maxTokens) && maxTokens > 0) {
+      windows.set(model, Math.min(maxTokens, windows.get(model) ?? maxTokens));
+    }
     if (!Number.isSafeInteger(maxTokens) || !Number.isSafeInteger(maxOutputTokens) ||
         maxOutputTokens <= 0 || maxTokens <= maxOutputTokens) continue;
     // 宿主校验压缩阈值时会从模型总窗口中扣除输出预算。
@@ -52,11 +58,18 @@ export function getContextWindowModels(clientConfigs, catalog) {
       labelEffort && effort[1].replace('-', '') === labelEffort[1].toLowerCase().replace(/[ -]/g, ''));
     const baseId = isEffortVariant ? upstreamId.slice(0, effort.index) : upstreamId;
     const groupId = `model:${baseId}`;
+    const declared = Number(declaredWindows?.get?.(id));
+    const windowTokens = Math.max(
+      capacities.get(id) || 0,
+      windows.get(id) || 0,
+      Number.isSafeInteger(declared) && declared > 0 ? declared : 0
+    );
     models.set(id, {
       id,
       groupId: isContextWindowSettingId(groupId) ? groupId : id,
       label: isEffortVariant ? (labelEffort ? label.slice(0, labelEffort.index) : baseId) : label,
       capacity: capacities.get(id) || 0,
+      windowTokens,
       options: [...byName.values()],
     });
   }
@@ -78,6 +91,11 @@ export function getContextWindowGroups(models) {
       expensive: members.some(({ options }) => options.some((option) => option.name === name && option.expensive)),
     }));
     const capacity = Math.min(...members.map((member) => member.capacity));
+    // 组内各推理档可能声明不同总窗口，取最小值以保证展示值对每一档都成立。
+    const declaredWindows = members
+      .map((member) => member.windowTokens || 0)
+      .filter((tokens) => tokens > capacity);
+    const windowTokens = declaredWindows.length ? Math.min(...declaredWindows) : capacity;
     if (!options.length && capacity) {
       for (const tokens of new Set([128000, 256000, 384000, 512000, 768000, 900000, capacity])) {
         if (tokens <= capacity && !options.some(({ name }) => name === String(tokens))) {
@@ -85,7 +103,7 @@ export function getContextWindowGroups(models) {
         }
       }
     }
-    return { id, label, members: members.map((member) => member.id), capacity, options };
+    return { id, label, members: members.map((member) => member.id), capacity, windowTokens, options };
   });
 }
 

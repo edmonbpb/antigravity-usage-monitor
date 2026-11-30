@@ -34,6 +34,7 @@ import {
 } from './config.mjs';
 import { getEndpointCacheStore } from './endpoint-registry.mjs';
 import { getContextWindowGroups, getContextWindowModels } from './context-windows.mjs';
+import { getCustomContextWindows } from './custom-models.mjs';
 import { getCliStatusLineRuntimeStatus } from './cli-statusline-config.mjs';
 import { readLocalSummarySnapshot } from './cli-sqlite-reader.mjs';
 import {
@@ -726,6 +727,10 @@ function extractActiveContextTelemetry(
   const ctxLimit = compactionLimitTokens;
   const ctxPct = ctxLimit > 0 ? Math.min(100, +((ctxTotal / ctxLimit) * 100).toFixed(1)) : 0;
 
+  // 展示用真实上下文窗口：自定义模型以 custom_models.json 的 contextWindow 为准，
+  // 宿主上报的 compactionLimitTokens 只是压缩阈值，不能当作模型窗口。
+  const declaredLimitTokens = Number(getCustomContextWindows().get(ctxRefStep?.modelKey) || 0);
+
   const latestPromptTokens = ctxCached + ctxFreshInput;
   const latestCacheHitPct =
     latestPromptTokens > 0 ? +((ctxCached / latestPromptTokens) * 100).toFixed(1) : 0;
@@ -739,6 +744,7 @@ function extractActiveContextTelemetry(
     context: {
       totalTokens: ctxTotal,
       limitTokens: ctxLimit,
+      declaredLimitTokens,
       usedPct: ctxPct,
       compactionUsedTokens,
       compactionLimitTokens,
@@ -2552,7 +2558,7 @@ export async function buildTelemetryPayloadInternal(
         }
       : {}),
     settings,
-    contextWindowModels: getContextWindowGroups(getContextWindowModels(clientConfigs, contextModelCatalog)).map((group) => {
+    contextWindowModels: getContextWindowGroups(getContextWindowModels(clientConfigs, contextModelCatalog, getCustomContextWindows())).map((group) => {
       const latest = group.members.reduce((previous, id) => {
         const reported = reportedContextLimits.get(id);
         return reported && (!previous || reported.at > previous.at) ? reported : previous;

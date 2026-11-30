@@ -1006,6 +1006,7 @@ export const I18N_MESSAGES_DE_DE = Object.freeze({
   "settings.oth.ctxPendingBridge": "{name} · Neustart ausstehend",
   "settings.oth.ctxDefaultReported": "Standard · Zuletzt {name}",
   "settings.oth.ctxReported": "Der Host hat bei der letzten Anfrage {name} gemeldet.",
+  "settings.oth.ctxDeclaredWindow": "Fenster {window}",
   "settings.oth.ctxMixed": "Abweichende Limits je Denk-Stufe",
   "settings.oth.ctxMixedHint": "Die Denk-Stufen dieses Modells haben unterschiedliche gespeicherte Limits. Wählen Sie ein Limit, um es für alle Stufen zu übernehmen.",
   "settings.oth.ctxBaselineHint": "Denk-Stufen desselben Modells teilen sich ein Limit. Gespeicherte Limits werden beim Plugin-Start erneut angewendet und für künftige Nachrichten genutzt.",

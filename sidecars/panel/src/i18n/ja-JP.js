@@ -1006,6 +1006,7 @@ export const I18N_MESSAGES_JA_JP = Object.freeze({
   "settings.oth.ctxPendingBridge": "{name} · 再起動待ち",
   "settings.oth.ctxDefaultReported": "既定 · 直近 {name}",
   "settings.oth.ctxReported": "直近のリクエストではホストから {name} が報告されました。",
+  "settings.oth.ctxDeclaredWindow": "ウィンドウ {window}",
   "settings.oth.ctxMixed": "推論レベルごとに設定が異なります",
   "settings.oth.ctxMixedHint": "このモデルの推論レベルごとに異なる上限が保存されています。上限を選ぶと全レベルに統一されます。",
   "settings.oth.ctxBaselineHint": "同一モデルの推論レベルは上限を共有します。保存した上限はプラグイン起動時に再適用され、今後のメッセージに使用されます。",

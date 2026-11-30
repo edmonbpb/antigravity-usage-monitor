@@ -1047,6 +1047,7 @@ export const I18N_MESSAGES_EN_US = Object.freeze({
   'settings.oth.ctxPendingBridge': '{name} · Pending Restart',
   'settings.oth.ctxDefaultReported': 'Default · Last seen {name}',
   'settings.oth.ctxReported': 'The host reported {name} on the latest request.',
+  'settings.oth.ctxDeclaredWindow': 'Window {window}',
   'settings.oth.ctxMixed': 'Different limits by thinking level',
   'settings.oth.ctxMixedHint': 'Thinking levels for this model have different saved limits. Choose a limit to apply it to all levels.',
   'settings.oth.ctxBaselineHint': 'Thinking levels for the same model share a limit. Saved limits are reapplied at plugin startup and used for future messages.',

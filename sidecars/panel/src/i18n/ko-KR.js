@@ -1006,6 +1006,7 @@ export const I18N_MESSAGES_KO_KR = Object.freeze({
   "settings.oth.ctxPendingBridge": "{name} · 재시작 후 적용",
   "settings.oth.ctxDefaultReported": "기본값 · 최근 보고 {name}",
   "settings.oth.ctxReported": "최근 요청에서 호스트가 {name}(으)로 보고했습니다.",
+  "settings.oth.ctxDeclaredWindow": "윈도우 {window}",
   "settings.oth.ctxMixed": "추론 단계별로 제한이 다름",
   "settings.oth.ctxMixedHint": "이 모델의 추론 단계마다 저장된 제한 값이 다릅니다. 제한을 선택하면 모든 단계에 일괄 적용됩니다.",
   "settings.oth.ctxBaselineHint": "동일 모델의 추론 단계는 같은 제한을 공유합니다. 저장된 제한은 플러그인 시작 시 다시 적용되어 이후 메시지에 사용됩니다.",

@@ -177,6 +177,16 @@ test('custom status summary reports active, tracked and priced counts', () => {
   );
 });
 
+test('declared custom context windows come from custom_models.json, not the host budget', () => {
+  const h = harness();
+  const windows = h.getCustomContextWindows();
+  assert.equal(windows.get('MODEL_PLACEHOLDER_M419'), 320000);
+  assert.equal(windows.get('MODEL_PLACEHOLDER_M494'), 320000);
+  assert.equal(windows.get('MODEL_PLACEHOLDER_M900'), 320000);
+  // 已从 custom_models.json 删除的历史模型没有声明窗口，不得进入展示窗口表
+  assert.equal(windows.has('MODEL_PLACEHOLDER_M403'), false);
+});
+
 test('a missing pricing file degrades to an empty overlay instead of throwing', () => {
   const h = harness({ customModelFiles: { 'custom-model-pricing.json': null } });
   assert.equal(Object.keys(h.loadCustomModelPricing()).length, 0);

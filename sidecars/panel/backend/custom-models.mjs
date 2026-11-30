@@ -396,6 +396,25 @@ export function buildCustomCatalogOverlay({ refresh = false } = {}) {
 }
 
 /**
+ * 返回本机自定义模型声明的总上下文窗口（`custom_models.json` 的 `contextWindow`）。
+ *
+ * 键与宿主模型枚举号一致（`MODEL_PLACEHOLDER_M<n>`），供展示层读取真实窗口使用；
+ * 宿主上报的 `maxTokens - maxOutputTokens` 只是压缩阈值，不能当作模型窗口展示。
+ *
+ * @returns {Map<string, number>}
+ */
+export function getCustomContextWindows() {
+  const windows = new Map();
+  for (const [key, entry] of loadCustomModelRegistry().registry.entries()) {
+    const declared = Number(entry?.contextWindow);
+    if (entry?.isCustom && Number.isSafeInteger(declared) && declared > 0) {
+      windows.set(key, declared);
+    }
+  }
+  return windows;
+}
+
+/**
  * 返回自定义注册表规模摘要，供设置页与诊断接口展示。
  *
  * @returns {object}

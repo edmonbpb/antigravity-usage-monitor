@@ -1006,6 +1006,7 @@ export const I18N_MESSAGES_FR_FR = Object.freeze({
   "settings.oth.ctxPendingBridge": "{name} · Redémarrage requis",
   "settings.oth.ctxDefaultReported": "Par défaut · Dernier vu {name}",
   "settings.oth.ctxReported": "L'hôte a signalé {name} lors de la dernière requête.",
+  "settings.oth.ctxDeclaredWindow": "Fenêtre {window}",
   "settings.oth.ctxMixed": "Limites différentes par niveau de réflexion",
   "settings.oth.ctxMixedHint": "Les niveaux de réflexion de ce modèle ont des limites enregistrées différentes. Choisissez une limite à appliquer à tous.",
   "settings.oth.ctxBaselineHint": "Les niveaux de réflexion d'un même modèle partagent une limite. Les limites enregistrées sont réappliquées au démarrage du plugin et utilisées pour les messages suivants.",

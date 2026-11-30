@@ -942,6 +942,14 @@ export const SettingsOtherTab = defineComponent({
               } else meta = t('settings.oth.ctxConfigured', { name });
             }
             else if (model.reportedLimitTokens) meta = t('settings.oth.ctxDefaultReported', { name: formatLimit(String(model.reportedLimitTokens)) });
+            // 自定义模型声明的真实窗口大于宿主压缩预算时，把真实窗口一并显示出来。
+            const windowCap = Number(model.windowTokens || 0);
+            const hostCap = Number(model.capacity || 0);
+            if (windowCap > hostCap && hostCap > 0) {
+              meta = `${meta} · ${t('settings.oth.ctxDeclaredWindow', {
+                window: formatLimit(String(windowCap)),
+              })}`;
+            }
             return { value: model.id, label: model.label, meta };
           }),
         ],

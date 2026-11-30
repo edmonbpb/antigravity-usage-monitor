@@ -554,17 +554,23 @@ export const ContextWindowWidget = defineComponent({
       }
 
       const limitTokens = Number(ctx.compactionLimitTokens || ctx.limitTokens || 256000);
+      const declaredTokens = Number(ctx.declaredLimitTokens || 0);
+      // 展示口径：优先使用模型真实总窗口；宿主压缩预算仅作回退，且不在界面出现。
+      const scaleTokens = declaredTokens > limitTokens ? declaredTokens : limitTokens;
       const totalTokens = Number(ctx.totalTokens || 0);
       const usedPct =
-        limitTokens > 0 ? Math.min(100, +((totalTokens / limitTokens) * 100).toFixed(1)) : 0;
+        scaleTokens > 0 ? Math.min(100, +((totalTokens / scaleTokens) * 100).toFixed(1)) : 0;
       const ctxToneCls =
         usedPct >= 88 ? 'tone-danger' : usedPct >= 70 ? 'tone-warn' : '';
       patchAttr(ctxSummaryText, 'class', ctxToneCls ? `text-mono ${ctxToneCls}` : 'text-mono');
+      patchAttr(ctxSummaryText, 'title', null);
       patchText(
         ctxSummaryText,
-        `${formatTokens(totalTokens)} / ${formatTokens(limitTokens)} (${usedPct}%)`
+        `${formatTokens(totalTokens)} / ${formatTokens(scaleTokens)} (${usedPct}%)`
       );
-      ctxSegmentBar.setProps({ context: { ...ctx, limitTokens, usedPct } });
+      ctxSegmentBar.setProps({
+        context: { ...ctx, limitTokens: scaleTokens, compactionLimitTokens: scaleTokens, usedPct },
+      });
 
       if (interactiveInspector) {
         const localeChanged = curLocale !== lastLocale;

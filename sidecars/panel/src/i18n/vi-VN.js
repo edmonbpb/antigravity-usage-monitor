@@ -1047,6 +1047,7 @@ export const I18N_MESSAGES_VI_VN = Object.freeze({
   'settings.oth.ctxPendingBridge': '{name} · Chờ khởi động lại',
   'settings.oth.ctxDefaultReported': 'Mặc định · Lần cuối thấy {name}',
   'settings.oth.ctxReported': 'Host đã báo cáo {name} ở yêu cầu gần nhất.',
+  'settings.oth.ctxDeclaredWindow': 'Cửa sổ {window}',
   'settings.oth.ctxMixed': 'Khác nhau theo mức độ suy luận',
   'settings.oth.ctxMixedHint': 'Các mức suy luận của model này đang lưu giới hạn khác nhau. Chọn một giới hạn để áp dụng chung cho tất cả mức.',
   'settings.oth.ctxBaselineHint': 'Các mức suy luận của cùng một model dùng chung một giới hạn. Giới hạn đã lưu sẽ tự áp dụng lại khi mở plugin.',

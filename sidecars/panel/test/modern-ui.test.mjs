@@ -3980,3 +3980,60 @@ test('Bento metric grid (Option A): 2-tier height, 4-col sm/wide/tall packing, e
   assert.doesNotMatch(builtStyles, /\.matrix-hybrid-splitter\s*\{/);
   assert.doesNotMatch(builtStyles, /\.is-resizing-hybrid/);
 });
+
+test('ContextWindowWidget headline uses the model real window instead of the host compaction budget', (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { document } = createMockDom();
+  globalThis.document = document;
+  globalThis.window = {
+    requestAnimationFrame: (cb) => {
+      cb(0);
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const widget = ContextWindowWidget({});
+  document.body.appendChild(widget.el);
+  t.after(() => {
+    widget.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  const render = (context) =>
+    widget.refs.update({
+      data: {
+        settings: { language: 'en-US' },
+        activeConversation: { cascadeId: 'conv-ctx-window', hasSubagents: false, context },
+      },
+    });
+  const summaryText = () => widget.el.querySelector('.panel-meta .text-mono').textContent;
+
+  // 自定义模型声明 320k，宿主压缩预算 188928：展示口径必须是真实窗口
+  render({
+    totalTokens: 45037,
+    limitTokens: 188928,
+    compactionLimitTokens: 188928,
+    declaredLimitTokens: 320000,
+    usedPct: 23.8,
+  });
+  assert.equal(summaryText(), '45.0k / 320.0k (14.1%)');
+  assert.equal(
+    widget.el.querySelector('.panel-meta .text-mono').getAttribute('title'),
+    null,
+    'host compaction budget must not leak into the tooltip'
+  );
+
+  // 没有声明窗口时保持原行为
+  render({
+    totalTokens: 45037,
+    limitTokens: 188928,
+    compactionLimitTokens: 188928,
+    usedPct: 23.8,
+  });
+  assert.equal(summaryText(), '45.0k / 188.9k (23.8%)');
+});

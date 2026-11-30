@@ -1047,6 +1047,7 @@ export const I18N_MESSAGES_ZH_CN = Object.freeze({
   'settings.oth.ctxPendingBridge': '{name} · 待重启生效',
   'settings.oth.ctxDefaultReported': '默认 · 最近 {name}',
   'settings.oth.ctxReported': '最近一次请求由宿主报告为 {name}。',
+  'settings.oth.ctxDeclaredWindow': '窗口 {window}',
   'settings.oth.ctxMixed': '各推理档设置不同',
   'settings.oth.ctxMixedHint': '该模型的推理档保留了不同的旧设置。选择一个上限即可统一。',
   'settings.oth.ctxBaselineHint': '同一模型的推理档共享上限。插件会在启动后重新应用已保存的设置，用于之后发送的消息。',
